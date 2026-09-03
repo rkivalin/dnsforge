@@ -1,11 +1,16 @@
+use std::future::poll_fn;
 use std::net::SocketAddr;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hickory_client::client::{Client, ClientHandle};
-use hickory_proto::op::{MessageFinalizer, ResponseCode};
+use futures_core::Stream;
+use hickory_client::client::Client;
+use hickory_proto::op::{MessageFinalizer, Query, ResponseCode};
 use hickory_proto::rr::{DNSClass, Name, RecordType};
+use hickory_proto::rr::Record as ProtoRecord;
 use hickory_proto::tcp::TcpClientStream;
+use hickory_proto::xfer::{DnsHandle, DnsRequestOptions};
 
 use crate::dns::record::{Record, is_filtered_type};
 use crate::error::{Error, Result};
@@ -26,7 +31,7 @@ pub async fn fetch_zone(
             Default::default(),
         );
 
-    let (mut client, bg) = Client::with_timeout(stream, sender, timeout, Some(signer))
+    let (client, bg) = Client::with_timeout(stream, sender, timeout, Some(signer))
         .await
         .map_err(|e| Error::Dns(format!("AXFR connection to {server_addr} failed: {e}")))?;
 
@@ -37,51 +42,190 @@ pub async fn fetch_zone(
     let zone_name = Name::from_ascii(zone)
         .map_err(|e| Error::Dns(format!("invalid zone name '{zone}': {e}")))?;
 
-    let response = client
-        .query(zone_name.clone(), DNSClass::IN, RecordType::AXFR)
-        .await
-        .map_err(|e| Error::Dns(format!("AXFR query for {zone} failed: {e}")))?;
+    // A large zone arrives as multiple response messages, so consume the
+    // response stream instead of client.query(), which returns only the first.
+    let mut query = Query::query(zone_name.clone(), RecordType::AXFR);
+    query.set_query_class(DNSClass::IN);
+    let mut options = DnsRequestOptions::default();
+    options.use_edns = client.is_using_edns();
 
-    // Check response code
-    let rcode = response.response_code();
-    if rcode != ResponseCode::NoError {
-        return Err(Error::Dns(format!(
-            "AXFR for {zone} failed: server responded with {rcode}"
-        )));
-    }
+    let mut responses = pin!(client.lookup(query, options));
+    let mut collector = AxfrCollector::new();
+    let mut messages = 0usize;
 
-    let answers: Vec<_> = response.answers().to_vec();
+    while let Some(response) = poll_fn(|cx| responses.as_mut().poll_next(cx)).await {
+        let response = response
+            .map_err(|e| Error::Dns(format!("AXFR query for {zone} failed: {e}")))?;
 
-    // An AXFR response must contain at least the SOA record
-    let has_soa = answers.iter().any(|rr| rr.record_type() == RecordType::SOA);
-    if !has_soa {
-        return Err(Error::Dns(format!(
-            "AXFR for {zone} returned no SOA record (zone transfer may have been denied)"
-        )));
-    }
-
-    let mut records = Vec::new();
-
-    for rr in &answers {
-        let rtype = rr.record_type();
-
-        if is_filtered_type(rtype) {
-            continue;
+        let rcode = response.response_code();
+        if rcode != ResponseCode::NoError {
+            return Err(Error::Dns(format!(
+                "AXFR for {zone} failed: server responded with {rcode}"
+            )));
         }
 
-        let name = rr.name().to_string();
-        let ttl = rr.ttl();
-        let rdata = rr.data().clone();
-
-        records.push(Record {
-            name,
-            ttl,
-            rtype,
-            rdata,
-        });
+        messages += 1;
+        if collector.ingest(response.answers()) {
+            break;
+        }
     }
+
+    tracing::debug!(
+        "AXFR for {zone} received {} records in {messages} message(s)",
+        collector.records.len()
+    );
 
     bg_handle.abort();
 
-    Ok(records)
+    collector.finish(zone)
+}
+
+/// Accumulates AXFR answer records across response messages.
+///
+/// A transfer starts with the zone's SOA record and ends with a repetition of
+/// it; the closing SOA is not included in the collected records.
+struct AxfrCollector {
+    records: Vec<Record>,
+    soa_count: usize,
+}
+
+impl AxfrCollector {
+    fn new() -> Self {
+        Self {
+            records: Vec::new(),
+            soa_count: 0,
+        }
+    }
+
+    /// Ingest the answer section of one response message.
+    /// Returns true once the closing SOA is seen (transfer complete).
+    fn ingest(&mut self, answers: &[ProtoRecord]) -> bool {
+        for rr in answers {
+            let rtype = rr.record_type();
+
+            if rtype == RecordType::SOA {
+                self.soa_count += 1;
+                if self.soa_count == 2 {
+                    return true;
+                }
+            }
+
+            if is_filtered_type(rtype) {
+                continue;
+            }
+
+            self.records.push(Record {
+                name: rr.name().to_string(),
+                ttl: rr.ttl(),
+                rtype,
+                rdata: rr.data().clone(),
+            });
+        }
+        false
+    }
+
+    /// Validate transfer completeness and return the collected records.
+    fn finish(self, zone: &str) -> Result<Vec<Record>> {
+        match self.soa_count {
+            0 => Err(Error::Dns(format!(
+                "AXFR for {zone} returned no SOA record (zone transfer may have been denied)"
+            ))),
+            1 => Err(Error::Dns(format!(
+                "AXFR for {zone} ended before the closing SOA record (incomplete transfer)"
+            ))),
+            _ => Ok(self.records),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use hickory_proto::dnssec::rdata::{DNSSECRData, NSEC};
+    use hickory_proto::rr::RData;
+    use hickory_proto::rr::rdata::{A, SOA};
+
+    use super::*;
+
+    fn soa_rr() -> ProtoRecord {
+        let name = Name::from_ascii("example.com.").unwrap();
+        let soa = SOA::new(
+            Name::from_ascii("ns1.example.com.").unwrap(),
+            Name::from_ascii("admin.example.com.").unwrap(),
+            1,
+            3600,
+            900,
+            604800,
+            3600,
+        );
+        ProtoRecord::from_rdata(name, 86400, RData::SOA(soa))
+    }
+
+    fn a_rr(name: &str, ip: [u8; 4]) -> ProtoRecord {
+        ProtoRecord::from_rdata(
+            Name::from_ascii(name).unwrap(),
+            3600,
+            RData::A(A(Ipv4Addr::from(ip))),
+        )
+    }
+
+    #[test]
+    fn test_single_message_transfer() {
+        let mut c = AxfrCollector::new();
+        let done = c.ingest(&[soa_rr(), a_rr("a.example.com.", [1, 2, 3, 4]), soa_rr()]);
+        assert!(done);
+        let records = c.finish("example.com").unwrap();
+        assert_eq!(records.len(), 2); // opening SOA + A, closing SOA excluded
+    }
+
+    #[test]
+    fn test_multi_message_transfer() {
+        let mut c = AxfrCollector::new();
+        assert!(!c.ingest(&[soa_rr(), a_rr("a.example.com.", [1, 2, 3, 4])]));
+        assert!(c.ingest(&[a_rr("b.example.com.", [5, 6, 7, 8]), soa_rr()]));
+        let records = c.finish("example.com").unwrap();
+        assert_eq!(records.len(), 3);
+        assert!(records.iter().any(|r| r.name == "b.example.com."));
+    }
+
+    #[test]
+    fn test_records_after_closing_soa_ignored() {
+        let mut c = AxfrCollector::new();
+        assert!(c.ingest(&[soa_rr(), soa_rr(), a_rr("late.example.com.", [1, 1, 1, 1])]));
+        let records = c.finish("example.com").unwrap();
+        assert_eq!(records.len(), 1); // only the opening SOA
+    }
+
+    #[test]
+    fn test_incomplete_transfer_rejected() {
+        let mut c = AxfrCollector::new();
+        assert!(!c.ingest(&[soa_rr(), a_rr("a.example.com.", [1, 2, 3, 4])]));
+        let err = c.finish("example.com").unwrap_err();
+        assert!(err.to_string().contains("incomplete"));
+    }
+
+    #[test]
+    fn test_no_soa_rejected() {
+        let mut c = AxfrCollector::new();
+        assert!(!c.ingest(&[a_rr("a.example.com.", [1, 2, 3, 4])]));
+        let err = c.finish("example.com").unwrap_err();
+        assert!(err.to_string().contains("no SOA"));
+    }
+
+    #[test]
+    fn test_dnssec_records_filtered() {
+        let nsec = ProtoRecord::from_rdata(
+            Name::from_ascii("a.example.com.").unwrap(),
+            3600,
+            RData::DNSSEC(DNSSECRData::NSEC(NSEC::new(
+                Name::from_ascii("b.example.com.").unwrap(),
+                vec![RecordType::A],
+            ))),
+        );
+        let mut c = AxfrCollector::new();
+        assert!(c.ingest(&[soa_rr(), nsec, soa_rr()]));
+        let records = c.finish("example.com").unwrap();
+        assert_eq!(records.len(), 1); // NSEC filtered, only opening SOA kept
+    }
 }

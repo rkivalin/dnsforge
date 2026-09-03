@@ -6,6 +6,10 @@
 
 ### Fixes
 
+- AXFR now consumes all response messages of a zone transfer; previously only
+  the first message was read, so zones larger than one DNS message appeared to
+  be missing records and the diff showed spurious additions
+
 ### Changes
 
 ## 0.2.0 (2026-05-01)

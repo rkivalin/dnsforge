@@ -59,3 +59,8 @@ srv("_sip._tcp", 10, 60, 5060, "sip.example.com.");
 
 // CAA record
 caa("@", "issue", "letsencrypt.org");
+
+// OPENPGPKEY record (RFC 7929): name is the SHA-256 hash of the local part,
+// key is the base64-encoded public key (whitespace is stripped)
+openpgpkey("c93f1e400f26708f98cb19d936620da35eec8f72e57f9eec01c1afd6._openpgpkey",
+           "mDMEZpjLABYJKwYBBAHaRw8BAQdA");
