@@ -2,6 +2,9 @@ dnsforge (0.4.0-1) unstable; urgency=low
 
   * Fix relative Rhai imports resolving against the cwd instead of the
     zone file's directory
+  * Update dependencies (rhai 1.26, base64 0.23, crossterm 0.29,
+    aes-gcm 0.11, argon2 0.6, rand 0.10); encrypted keystores remain
+    compatible
 
  -- Roman Kivalin <roman@shl.dev>  Thu, 03 Sep 2026 11:26:56 +0200
 

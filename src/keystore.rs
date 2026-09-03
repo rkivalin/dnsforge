@@ -2,12 +2,12 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use aes_gcm::aead::{Aead, KeyInit, OsRng};
+use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use argon2::Argon2;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use rand::RngCore;
+use rand::Rng;
 
 use crate::error::{Error, Result};
 
@@ -336,18 +336,18 @@ fn parse_bind_key(content: &str) -> Result<ParsedBindKey> {
 /// Encrypt secret bytes, returning base64-encoded blob (salt + nonce + ciphertext).
 fn encrypt_secret(secret: &[u8], password: &str) -> Result<String> {
     let mut salt = [0u8; SALT_LEN];
-    OsRng.fill_bytes(&mut salt);
+    rand::rng().fill_bytes(&mut salt);
 
     let key = derive_key(password, &salt)?;
     let cipher =
         Aes256Gcm::new_from_slice(&key).map_err(|e| Error::Key(format!("cipher error: {e}")))?;
 
     let mut nonce_bytes = [0u8; NONCE_LEN];
-    OsRng.fill_bytes(&mut nonce_bytes);
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    rand::rng().fill_bytes(&mut nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
 
     let ciphertext = cipher
-        .encrypt(nonce, secret)
+        .encrypt(&nonce, secret)
         .map_err(|e| Error::Key(format!("encryption failed: {e}")))?;
 
     let mut packed = Vec::with_capacity(SALT_LEN + NONCE_LEN + ciphertext.len());
@@ -376,9 +376,10 @@ fn decrypt_secret(data: &str, password: &str) -> Result<Vec<u8>> {
     let cipher =
         Aes256Gcm::new_from_slice(&key).map_err(|e| Error::Key(format!("cipher error: {e}")))?;
 
-    let nonce = Nonce::from_slice(nonce_bytes);
+    let nonce = Nonce::try_from(nonce_bytes)
+        .map_err(|_| Error::Key("invalid nonce length".to_string()))?;
     cipher
-        .decrypt(nonce, ciphertext)
+        .decrypt(&nonce, ciphertext)
         .map_err(|_| Error::Key("decryption failed (wrong password?)".to_string()))
 }
 
@@ -389,4 +390,25 @@ fn derive_key(password: &str, salt: &[u8]) -> Result<[u8; 32]> {
         .hash_password_into(password.as_bytes(), salt, &mut key)
         .map_err(|e| Error::Key(format!("key derivation failed: {e}")))?;
     Ok(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encrypt_decrypt_round_trip() {
+        let blob = encrypt_secret(b"some-tsig-secret", "hunter2").unwrap();
+        assert_eq!(decrypt_secret(&blob, "hunter2").unwrap(), b"some-tsig-secret");
+        assert!(decrypt_secret(&blob, "wrong").is_err());
+    }
+
+    // Blob produced by the pre-upgrade stack (aes-gcm 0.10, argon2 0.5,
+    // rand 0.8); guards on-disk keystore compatibility across crypto bumps.
+    #[test]
+    fn decrypts_legacy_blob() {
+        let blob = "BrQjqaqKh7TEYH541MJ+M6PdmEt+Arj3s3+mz1nOsITL3KGxOl6LI+0jG4w6gHmGwhwQk4syJ97ZPA2RHjBEgo0=";
+        let secret = decrypt_secret(blob, "correct horse battery staple").unwrap();
+        assert_eq!(secret, b"old-stack-tsig-secret");
+    }
 }

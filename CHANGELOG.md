@@ -12,6 +12,11 @@
 
 ### Changes
 
+- Update dependencies: rhai 1.26, base64 0.23, crossterm 0.29, aes-gcm 0.11,
+  argon2 0.6, rand 0.10; encrypted keystores remain fully compatible (verified
+  by a legacy-blob decryption test). hickory stays on 0.25 until a stable
+  hickory-client 0.26 is released.
+
 ## 0.3.0 (2026-09-03)
 
 ### Fixes
