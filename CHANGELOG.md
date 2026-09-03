@@ -6,6 +6,10 @@
 
 ### Fixes
 
+- Relative `import` paths in zone scripts now resolve against the zone file's
+  directory instead of the current working directory, so shared modules work
+  regardless of where dnsforge is invoked from and at any import depth
+
 ### Changes
 
 ## 0.3.0 (2026-09-03)
