@@ -1,3 +1,9 @@
+dnsforge (0.5.0-1) unstable; urgency=low
+
+  * No changes
+
+ -- Roman Kivalin <roman@shl.dev>  Fri, 04 Sep 2026 00:06:21 +0200
+
 dnsforge (0.4.0-1) unstable; urgency=low
 
   * Fix relative Rhai imports resolving against the cwd instead of the
