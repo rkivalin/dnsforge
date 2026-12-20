@@ -4,6 +4,11 @@ mod display;
 mod dns;
 mod error;
 mod keystore;
+#[cfg(test)]
+#[allow(dead_code)]
+mod reference;
+#[cfg(test)]
+mod reference_data;
 mod script;
 mod sync;
 

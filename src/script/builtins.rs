@@ -95,10 +95,11 @@ fn parse_name(s: &str) -> std::result::Result<Name, Box<EvalAltResult>> {
     Name::from_ascii(s).map_err(|e| format!("invalid DNS name '{s}': {e}").into())
 }
 
-/// A function that a zone script may call.
+/// A function that a zone script may call, with what the reference of
+/// dnsforge says of it.
 #[cfg_attr(
     not(test),
-    allow(dead_code, reason = "the tests compare them with what is registered")
+    allow(dead_code, reason = "the reference, which the tests write, reads them")
 )]
 pub struct Function {
     /// The name that a script calls it by.
@@ -106,6 +107,10 @@ pub struct Function {
     /// Each signature that it takes, as a script writes the call:
     /// `zone(domain, key_name)`.
     pub signatures: &'static [&'static str],
+    /// What it does, in sentences with code in backticks.
+    pub description: &'static str,
+    /// What it returns, for a function that returns something.
+    pub returns: Option<&'static str>,
     /// Registers a function for each of its signatures.
     register: fn(&mut Registration<'_>),
 }
@@ -133,12 +138,16 @@ impl Registration<'_> {
 }
 
 /// The functions that a zone script may call besides Rhai's own, in the
-/// order of `doc/zones.md`. [`register_builtins`] registers what this
-/// table has, and nothing else.
+/// order of `doc/zones.md`, with what the reference says of each.
+/// [`register_builtins`] registers what this table has, and nothing else.
 pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "server",
         signatures: &["server(addr)"],
+        description: "Sets the DNS server of the zones that follow: a host name or an IPv4 \
+                      address, with `:` and a port if it isn't 53, or an IPv6 address in \
+                      brackets with its port, as in `[2001:db8::53]:53`.",
+        returns: None,
         register: |f| {
             let st = f.state();
             f.signature(move |addr: &str| {
@@ -149,6 +158,11 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "zone",
         signatures: &["zone(domain, key_name)", "zone(domain, key_name, view)"],
+        description: "Starts the zone `domain`, or its view `view` on a server with split views, \
+                      on the server that the last `server()` named and with the TSIG key \
+                      `key_name` of the keystore. The records that follow belong to it, with a \
+                      TTL of 3600 until a `ttl()`.",
+        returns: None,
         register: |f| {
             let st = f.state();
             f.signature(
@@ -172,6 +186,9 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "ttl",
         signatures: &["ttl(seconds)"],
+        description: "Sets the TTL of the records that follow, in seconds, up to the next \
+                      `ttl()` or `zone()`.",
+        returns: None,
         register: |f| {
             let st = f.state();
             f.signature(move |seconds: i64| {
@@ -182,6 +199,8 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "a",
         signatures: &["a(name, ip)"],
+        description: "Adds an A record of `name` with the IPv4 address `ip`.",
+        returns: None,
         register: |f| {
             let st = f.state();
             f.signature(
@@ -198,6 +217,8 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "aaaa",
         signatures: &["aaaa(name, ip6)"],
+        description: "Adds an AAAA record of `name` with the IPv6 address `ip6`.",
+        returns: None,
         register: |f| {
             let st = f.state();
             f.signature(
@@ -214,6 +235,8 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "cname",
         signatures: &["cname(name, target)"],
+        description: "Adds a CNAME record that makes `name` an alias of `target`.",
+        returns: None,
         register: |f| {
             let st = f.state();
             f.signature(
@@ -228,6 +251,9 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "mx",
         signatures: &["mx(name, priority, target)"],
+        description: "Adds an MX record of `name`, which sends its mail to the host `target`. \
+                      Mail goes to the hosts of the lowest `priority` first.",
+        returns: None,
         register: |f| {
             let st = f.state();
             f.signature(
@@ -246,6 +272,10 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "ns",
         signatures: &["ns(target)", "ns(name, target)"],
+        description: "With `target` alone, adds an NS record of the zone itself, which names \
+                      `target` as one of its name servers. With `name`, it delegates `name` to \
+                      the name server `target`.",
+        returns: None,
         register: |f| {
             let st = f.state();
             f.signature(
@@ -273,6 +303,9 @@ pub const FUNCTIONS: &[Function] = &[
             "txt(name, s1, s2, s3)",
             "txt(name, s1, s2, s3, s4)",
         ],
+        description: "Adds a TXT record of `name` with the strings after it, one to four, each \
+                      of 255 bytes at most.",
+        returns: None,
         register: |f| {
             let st = f.state();
             f.signature(
@@ -315,6 +348,10 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "srv",
         signatures: &["srv(name, priority, weight, port, target)"],
+        description: "Adds an SRV record of `name`, which offers the service at `port` of the \
+                      host `target`. Clients try the hosts of the lowest `priority` first, and \
+                      share those of one priority by their `weight`.",
+        returns: None,
         register: |f| {
             let st = f.state();
             f.signature(
@@ -335,6 +372,10 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "caa",
         signatures: &["caa(name, tag, value)"],
+        description: "Adds a CAA record of `name` that lets the certificate authority of the \
+                      domain `value` issue its certificates, with the tag `issue`, or its \
+                      wildcard certificates, with `issuewild`.",
+        returns: None,
         register: |f| {
             let st = f.state();
             f.signature(
@@ -362,6 +403,9 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "openpgpkey",
         signatures: &["openpgpkey(name, key)"],
+        description: "Adds an OPENPGPKEY record of `name` with the OpenPGP key `key`, in \
+                      base64, whose white space it leaves out.",
+        returns: None,
         register: |f| {
             let st = f.state();
             f.signature(
@@ -382,6 +426,12 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "soa",
         signatures: &["soa(mname, rname, params)"],
+        description: "Describes the SOA record of the zone: its primary name server `mname`, \
+                      the mailbox `rname` of its administrator, with a dot for its `@`, and a \
+                      map `params` of its timers in seconds, `refresh`, `retry`, `expire` and \
+                      `minimum`, which default to 43200, 7200, 1209600 and 3600. dnsforge keeps \
+                      the serial that the server has.",
+        returns: None,
         register: |f| {
             let st = f.state();
             f.signature(
@@ -414,6 +464,9 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "keep",
         signatures: &["keep(name, rtype)"],
+        description: "Keeps the records of `name` of the type `rtype`, in upper case as in \
+                      `\"TXT\"`, which something else manages: dnsforge never deletes them.",
+        returns: None,
         register: |f| {
             let st = f.state();
             f.signature(
@@ -434,6 +487,11 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "env",
         signatures: &["env(key)", "env(key, default)"],
+        description: "Reads the variable `key` of the environment that dnsforge runs in.",
+        returns: Some(
+            "The value of the variable, a string, or when it isn't set, `default`, or `()` \
+             without one.",
+        ),
         register: |f| {
             f.signature(|key: &str| -> Dynamic {
                 match std::env::var(key) {

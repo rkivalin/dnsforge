@@ -53,5 +53,8 @@ base64 = "0.23"
 futures-core = "0.3"
 
 [dev-dependencies]
+# What src/reference.rs needs, in the tests alone
+clap = { version = "4", features = ["env"] }
+serde_json = "1"
 # The functions that an engine has, which the tests compare with the table
 rhai = { version = "1", features = ["internals"] }

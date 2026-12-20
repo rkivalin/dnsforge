@@ -1,0 +1,307 @@
+{
+  "command_line": {
+    "about": "Declarative DNS zone manager",
+    "arguments": [
+      {
+        "global": true,
+        "help": "Increase verbosity (-v, -vv, -vvv)",
+        "long": "verbose",
+        "short": "v"
+      },
+      {
+        "default": "auto",
+        "global": true,
+        "help": "Color output",
+        "long": "color",
+        "value_name": "COLOR",
+        "values": [
+          {
+            "name": "auto"
+          },
+          {
+            "name": "always"
+          },
+          {
+            "name": "never"
+          }
+        ]
+      },
+      {
+        "help": "Print help",
+        "long": "help",
+        "short": "h"
+      },
+      {
+        "help": "Print version",
+        "long": "version",
+        "short": "V"
+      }
+    ],
+    "name": "dnsforge",
+    "subcommands": [
+      {
+        "about": "Synchronize DNS zones",
+        "arguments": [
+          {
+            "help": "Zone definition files",
+            "required": true,
+            "value_name": "FILES"
+          },
+          {
+            "help": "Show changes without applying",
+            "long": "dry-run",
+            "short": "n"
+          },
+          {
+            "help": "Apply changes without confirmation prompt",
+            "long": "no-confirm"
+          },
+          {
+            "help": "Only sync named zone(s) (repeatable)",
+            "long": "zone",
+            "value_name": "ZONES"
+          }
+        ],
+        "name": "apply"
+      },
+      {
+        "about": "Validate zone files without connecting",
+        "arguments": [
+          {
+            "help": "Zone definition files",
+            "required": true,
+            "value_name": "FILES"
+          }
+        ],
+        "name": "check"
+      },
+      {
+        "about": "Manage TSIG keys",
+        "arguments": [],
+        "name": "key",
+        "subcommands": [
+          {
+            "about": "Import a TSIG key from a BIND key file",
+            "arguments": [
+              {
+                "help": "Key file path (omit or use - for stdin)",
+                "value_name": "FILE"
+              },
+              {
+                "help": "Override the reference name (default: TSIG key name from file)",
+                "long": "name",
+                "value_name": "NAME"
+              }
+            ],
+            "name": "add"
+          },
+          {
+            "about": "List stored keys",
+            "arguments": [],
+            "name": "list"
+          },
+          {
+            "about": "Remove a stored key",
+            "arguments": [
+              {
+                "help": "Key name",
+                "required": true,
+                "value_name": "NAME"
+              }
+            ],
+            "name": "remove"
+          }
+        ]
+      }
+    ]
+  },
+  "environment": [
+    {
+      "help": "With `-v`, which events are logged, in place of the levels that the `-v` give: a level, such as `debug`, or a level for each module, as in `dnsforge=info`",
+      "name": "RUST_LOG"
+    },
+    {
+      "help": "Set to anything but an empty string, turns off the colors of the log and of the changes, though not the bold of the names of the zones",
+      "name": "NO_COLOR"
+    },
+    {
+      "default": "~/.local/share",
+      "help": "On Linux, the data directory of the user, whose `dnsforge` folder holds the keystore, if it is an absolute path",
+      "name": "XDG_DATA_HOME"
+    }
+  ],
+  "format": 2,
+  "guides": {
+    "command_line": "running.md#commands-and-options",
+    "environment": "running.md#the-environment"
+  },
+  "name": "dnsforge",
+  "tables": [
+    {
+      "columns": [
+        {
+          "code": true,
+          "id": "signatures",
+          "title": "Signatures"
+        },
+        {
+          "id": "description",
+          "title": "Description"
+        },
+        {
+          "id": "returns",
+          "title": "Returns"
+        }
+      ],
+      "description": "The functions that dnsforge adds to the Rhai language for a zone file. The name of a record is relative to the zone, and a name that a record points to is written in full, ending with a dot.",
+      "guide": "zones.md",
+      "id": "functions",
+      "name_title": "Function",
+      "rows": [
+        {
+          "cells": {
+            "description": "Sets the DNS server of the zones that follow: a host name or an IPv4 address, with `:` and a port if it isn't 53, or an IPv6 address in brackets with its port, as in `[2001:db8::53]:53`.",
+            "signatures": [
+              "server(addr)"
+            ]
+          },
+          "name": "server"
+        },
+        {
+          "cells": {
+            "description": "Starts the zone `domain`, or its view `view` on a server with split views, on the server that the last `server()` named and with the TSIG key `key_name` of the keystore. The records that follow belong to it, with a TTL of 3600 until a `ttl()`.",
+            "signatures": [
+              "zone(domain, key_name)",
+              "zone(domain, key_name, view)"
+            ]
+          },
+          "name": "zone"
+        },
+        {
+          "cells": {
+            "description": "Sets the TTL of the records that follow, in seconds, up to the next `ttl()` or `zone()`.",
+            "signatures": [
+              "ttl(seconds)"
+            ]
+          },
+          "name": "ttl"
+        },
+        {
+          "cells": {
+            "description": "Adds an A record of `name` with the IPv4 address `ip`.",
+            "signatures": [
+              "a(name, ip)"
+            ]
+          },
+          "name": "a"
+        },
+        {
+          "cells": {
+            "description": "Adds an AAAA record of `name` with the IPv6 address `ip6`.",
+            "signatures": [
+              "aaaa(name, ip6)"
+            ]
+          },
+          "name": "aaaa"
+        },
+        {
+          "cells": {
+            "description": "Adds a CNAME record that makes `name` an alias of `target`.",
+            "signatures": [
+              "cname(name, target)"
+            ]
+          },
+          "name": "cname"
+        },
+        {
+          "cells": {
+            "description": "Adds an MX record of `name`, which sends its mail to the host `target`. Mail goes to the hosts of the lowest `priority` first.",
+            "signatures": [
+              "mx(name, priority, target)"
+            ]
+          },
+          "name": "mx"
+        },
+        {
+          "cells": {
+            "description": "With `target` alone, adds an NS record of the zone itself, which names `target` as one of its name servers. With `name`, it delegates `name` to the name server `target`.",
+            "signatures": [
+              "ns(target)",
+              "ns(name, target)"
+            ]
+          },
+          "name": "ns"
+        },
+        {
+          "cells": {
+            "description": "Adds a TXT record of `name` with the strings after it, one to four, each of 255 bytes at most.",
+            "signatures": [
+              "txt(name, s1)",
+              "txt(name, s1, s2)",
+              "txt(name, s1, s2, s3)",
+              "txt(name, s1, s2, s3, s4)"
+            ]
+          },
+          "name": "txt"
+        },
+        {
+          "cells": {
+            "description": "Adds an SRV record of `name`, which offers the service at `port` of the host `target`. Clients try the hosts of the lowest `priority` first, and share those of one priority by their `weight`.",
+            "signatures": [
+              "srv(name, priority, weight, port, target)"
+            ]
+          },
+          "name": "srv"
+        },
+        {
+          "cells": {
+            "description": "Adds a CAA record of `name` that lets the certificate authority of the domain `value` issue its certificates, with the tag `issue`, or its wildcard certificates, with `issuewild`.",
+            "signatures": [
+              "caa(name, tag, value)"
+            ]
+          },
+          "name": "caa"
+        },
+        {
+          "cells": {
+            "description": "Adds an OPENPGPKEY record of `name` with the OpenPGP key `key`, in base64, whose white space it leaves out.",
+            "signatures": [
+              "openpgpkey(name, key)"
+            ]
+          },
+          "name": "openpgpkey"
+        },
+        {
+          "cells": {
+            "description": "Describes the SOA record of the zone: its primary name server `mname`, the mailbox `rname` of its administrator, with a dot for its `@`, and a map `params` of its timers in seconds, `refresh`, `retry`, `expire` and `minimum`, which default to 43200, 7200, 1209600 and 3600. dnsforge keeps the serial that the server has.",
+            "signatures": [
+              "soa(mname, rname, params)"
+            ]
+          },
+          "name": "soa"
+        },
+        {
+          "cells": {
+            "description": "Keeps the records of `name` of the type `rtype`, in upper case as in `\"TXT\"`, which something else manages: dnsforge never deletes them.",
+            "signatures": [
+              "keep(name, rtype)"
+            ]
+          },
+          "name": "keep"
+        },
+        {
+          "cells": {
+            "description": "Reads the variable `key` of the environment that dnsforge runs in.",
+            "returns": "The value of the variable, a string, or when it isn't set, `default`, or `()` without one.",
+            "signatures": [
+              "env(key)",
+              "env(key, default)"
+            ]
+          },
+          "name": "env"
+        }
+      ],
+      "title": "Script functions"
+    }
+  ]
+}
