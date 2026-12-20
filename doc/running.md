@@ -186,3 +186,14 @@ dnsforge key remove [OPTIONS] <NAME>
 
 `-v` and `--color` go before or after the command alike, and
 `dnsforge help` and `dnsforge help apply` print the same help as `--help`.
+
+## The environment
+
+| Variable        | What it does                                                                                                             |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `RUST_LOG`      | with `-v`, the levels of the log, in place of those that the `-v` give ([The output](#the-output))                       |
+| `NO_COLOR`      | set to anything but an empty string, turns the colors off ([The output](#the-output))                                    |
+| `XDG_DATA_HOME` | on Linux, the folder whose `dnsforge` folder holds the keystore ([Where the keystore is](keys.md#where-the-keystore-is)) |
+
+A zone file reads any variable of the environment with `env()`
+([Variables and the environment](zones.md#variables-and-the-environment)).
