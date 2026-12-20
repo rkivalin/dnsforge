@@ -89,7 +89,11 @@ fn column_width(lengths: impl Iterator<Item = usize>, max: usize) -> usize {
 }
 
 /// Print a summary of all changes across zones.
-pub fn print_summary(total_additions: usize, total_deletions: usize, use_color: bool) -> io::Result<()> {
+pub fn print_summary(
+    total_additions: usize,
+    total_deletions: usize,
+    use_color: bool,
+) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
 
     if total_additions == 0 && total_deletions == 0 {
@@ -98,14 +102,22 @@ pub fn print_summary(total_additions: usize, total_deletions: usize, use_color: 
     }
 
     let total = total_additions + total_deletions;
-    write!(stdout, "{total} change{}", if total == 1 { "" } else { "s" })?;
+    write!(
+        stdout,
+        "{total} change{}",
+        if total == 1 { "" } else { "s" }
+    )?;
     write!(stdout, " (")?;
 
     if total_additions > 0 {
         if use_color {
             write!(stdout, "{}", SetForegroundColor(Color::Green))?;
         }
-        write!(stdout, "{total_additions} addition{}", if total_additions == 1 { "" } else { "s" })?;
+        write!(
+            stdout,
+            "{total_additions} addition{}",
+            if total_additions == 1 { "" } else { "s" }
+        )?;
         if use_color {
             write!(stdout, "{}", ResetColor)?;
         }
@@ -117,7 +129,11 @@ pub fn print_summary(total_additions: usize, total_deletions: usize, use_color: 
         if use_color {
             write!(stdout, "{}", SetForegroundColor(Color::Red))?;
         }
-        write!(stdout, "{total_deletions} deletion{}", if total_deletions == 1 { "" } else { "s" })?;
+        write!(
+            stdout,
+            "{total_deletions} deletion{}",
+            if total_deletions == 1 { "" } else { "s" }
+        )?;
         if use_color {
             write!(stdout, "{}", ResetColor)?;
         }

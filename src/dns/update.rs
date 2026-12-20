@@ -3,7 +3,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hickory_client::client::Client;
-use hickory_proto::op::{Message, MessageType, OpCode, MessageFinalizer, Query, ResponseCode, UpdateMessage};
+use hickory_proto::op::{
+    Message, MessageFinalizer, MessageType, OpCode, Query, ResponseCode, UpdateMessage,
+};
 use hickory_proto::rr::{DNSClass, Name, Record, RecordType};
 use hickory_proto::tcp::TcpClientStream;
 use hickory_proto::xfer::{DnsHandle, DnsResponse};
@@ -24,13 +26,12 @@ pub async fn apply_changes(
 
     let timeout = Duration::from_secs(30);
 
-    let (stream, sender) =
-        TcpClientStream::new::<hickory_proto::runtime::TokioRuntimeProvider>(
-            server_addr,
-            None,
-            Some(timeout),
-            Default::default(),
-        );
+    let (stream, sender) = TcpClientStream::new::<hickory_proto::runtime::TokioRuntimeProvider>(
+        server_addr,
+        None,
+        Some(timeout),
+        Default::default(),
+    );
 
     let (client, bg) = Client::with_timeout(stream, sender, timeout, Some(signer))
         .await
@@ -81,10 +82,11 @@ pub async fn apply_changes(
     use std::pin::Pin;
     use std::task::Poll;
     let mut stream = client.send(message);
-    let response = std::future::poll_fn(|cx| -> Poll<Option<_>> { Pin::new(&mut stream).poll_next(cx) })
-        .await
-        .ok_or_else(|| Error::Dns("DNS update: no response".into()))?
-        .map_err(|e| Error::Dns(format!("DNS update failed: {e}")))?;
+    let response =
+        std::future::poll_fn(|cx| -> Poll<Option<_>> { Pin::new(&mut stream).poll_next(cx) })
+            .await
+            .ok_or_else(|| Error::Dns("DNS update: no response".into()))?
+            .map_err(|e| Error::Dns(format!("DNS update failed: {e}")))?;
 
     check_update_response(&response)?;
 
@@ -106,8 +108,6 @@ fn check_update_response(response: &DnsResponse) -> Result<()> {
         ResponseCode::NotZone => Err(Error::Dns(
             "update name is not within the zone (NOTZONE)".into(),
         )),
-        _ => Err(Error::Dns(format!(
-            "server responded with {code}"
-        ))),
+        _ => Err(Error::Dns(format!("server responded with {code}"))),
     }
 }

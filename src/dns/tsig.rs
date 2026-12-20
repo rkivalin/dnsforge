@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
+use hickory_proto::ProtoError;
 use hickory_proto::dnssec::rdata::tsig::TsigAlgorithm;
 use hickory_proto::dnssec::tsig::TSigner;
 use hickory_proto::op::{Message, MessageFinalizer, MessageVerifier};
 use hickory_proto::rr::{Name, Record};
-use hickory_proto::ProtoError;
 
 use crate::error::{Error, Result};
 use crate::keystore::TsigKey;

@@ -8,8 +8,8 @@ use hickory_proto::op::MessageFinalizer;
 
 use crate::diff;
 use crate::display;
-use crate::dns::{axfr, tsig, update};
 use crate::dns::record::{Change, ZoneDefinition};
+use crate::dns::{axfr, tsig, update};
 use crate::error::{Error, Result};
 use crate::keystore;
 
@@ -40,10 +40,9 @@ pub async fn run(
     // Apply zone filter if specified
     if !zone_filter.is_empty() {
         all_zones.retain(|z| {
-            zone_filter.iter().any(|f| {
-                z.domain.eq_ignore_ascii_case(f)
-                    || z.label().eq_ignore_ascii_case(f)
-            })
+            zone_filter
+                .iter()
+                .any(|f| z.domain.eq_ignore_ascii_case(f) || z.label().eq_ignore_ascii_case(f))
         });
         if all_zones.is_empty() {
             return Err(Error::Config("no zones matched the --zone filter".into()));
@@ -130,7 +129,11 @@ pub async fn run(
         let server_addr = resolve_server(&result.zone.server)?;
         let signer = signers[&result.zone.key_name].clone();
 
-        tracing::info!("applying {} changes to {}", result.changes.len(), result.zone.label());
+        tracing::info!(
+            "applying {} changes to {}",
+            result.changes.len(),
+            result.zone.label()
+        );
         update::apply_changes(server_addr, &result.zone.domain, &result.changes, signer).await?;
     }
 

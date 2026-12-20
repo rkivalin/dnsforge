@@ -7,8 +7,8 @@ use std::time::Duration;
 use futures_core::Stream;
 use hickory_client::client::Client;
 use hickory_proto::op::{MessageFinalizer, Query, ResponseCode};
-use hickory_proto::rr::{DNSClass, Name, RecordType};
 use hickory_proto::rr::Record as ProtoRecord;
+use hickory_proto::rr::{DNSClass, Name, RecordType};
 use hickory_proto::tcp::TcpClientStream;
 use hickory_proto::xfer::{DnsHandle, DnsRequestOptions};
 
@@ -23,13 +23,12 @@ pub async fn fetch_zone(
 ) -> Result<Vec<Record>> {
     let timeout = Duration::from_secs(30);
 
-    let (stream, sender) =
-        TcpClientStream::new::<hickory_proto::runtime::TokioRuntimeProvider>(
-            server_addr,
-            None,
-            Some(timeout),
-            Default::default(),
-        );
+    let (stream, sender) = TcpClientStream::new::<hickory_proto::runtime::TokioRuntimeProvider>(
+        server_addr,
+        None,
+        Some(timeout),
+        Default::default(),
+    );
 
     let (client, bg) = Client::with_timeout(stream, sender, timeout, Some(signer))
         .await
@@ -54,8 +53,8 @@ pub async fn fetch_zone(
     let mut messages = 0usize;
 
     while let Some(response) = poll_fn(|cx| responses.as_mut().poll_next(cx)).await {
-        let response = response
-            .map_err(|e| Error::Dns(format!("AXFR query for {zone} failed: {e}")))?;
+        let response =
+            response.map_err(|e| Error::Dns(format!("AXFR query for {zone} failed: {e}")))?;
 
         let rcode = response.response_code();
         if rcode != ResponseCode::NoError {

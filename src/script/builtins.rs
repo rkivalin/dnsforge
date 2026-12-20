@@ -78,41 +78,50 @@ pub fn register_builtins(engine: &mut Engine, state: SharedState) {
     // zone(domain, key_name) and zone(domain, key_name, view)
     {
         let st = state.clone();
-        engine.register_fn("zone", move |domain: &str, key_name: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let mut s = st.borrow_mut();
-            let server = s.server.clone().ok_or_else(|| -> Box<EvalAltResult> {
-                "no server defined; call server() before zone()".into()
-            })?;
-            s.ttl = 3600;
-            s.zones.push(ZoneDefinition {
-                server,
-                domain: domain.to_string(),
-                key_name: key_name.to_string(),
-                view: None,
-                records: Vec::new(),
-                keeps: Vec::new(),
-            });
-            Ok(())
-        });
+        engine.register_fn(
+            "zone",
+            move |domain: &str, key_name: &str| -> std::result::Result<(), Box<EvalAltResult>> {
+                let mut s = st.borrow_mut();
+                let server = s.server.clone().ok_or_else(|| -> Box<EvalAltResult> {
+                    "no server defined; call server() before zone()".into()
+                })?;
+                s.ttl = 3600;
+                s.zones.push(ZoneDefinition {
+                    server,
+                    domain: domain.to_string(),
+                    key_name: key_name.to_string(),
+                    view: None,
+                    records: Vec::new(),
+                    keeps: Vec::new(),
+                });
+                Ok(())
+            },
+        );
     }
     {
         let st = state.clone();
-        engine.register_fn("zone", move |domain: &str, key_name: &str, view: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let mut s = st.borrow_mut();
-            let server = s.server.clone().ok_or_else(|| -> Box<EvalAltResult> {
-                "no server defined; call server() before zone()".into()
-            })?;
-            s.ttl = 3600;
-            s.zones.push(ZoneDefinition {
-                server,
-                domain: domain.to_string(),
-                key_name: key_name.to_string(),
-                view: Some(view.to_string()),
-                records: Vec::new(),
-                keeps: Vec::new(),
-            });
-            Ok(())
-        });
+        engine.register_fn(
+            "zone",
+            move |domain: &str,
+                  key_name: &str,
+                  view: &str|
+                  -> std::result::Result<(), Box<EvalAltResult>> {
+                let mut s = st.borrow_mut();
+                let server = s.server.clone().ok_or_else(|| -> Box<EvalAltResult> {
+                    "no server defined; call server() before zone()".into()
+                })?;
+                s.ttl = 3600;
+                s.zones.push(ZoneDefinition {
+                    server,
+                    domain: domain.to_string(),
+                    key_name: key_name.to_string(),
+                    view: Some(view.to_string()),
+                    records: Vec::new(),
+                    keeps: Vec::new(),
+                });
+                Ok(())
+            },
+        );
     }
 
     // ttl(seconds)
@@ -126,157 +135,261 @@ pub fn register_builtins(engine: &mut Engine, state: SharedState) {
     // soa(mname, rname, params)
     {
         let st = state.clone();
-        engine.register_fn("soa", move |mname: &str, rname: &str, params: Map| -> std::result::Result<(), Box<EvalAltResult>> {
-            let refresh = map_int(&params, "refresh", 43200)? as u32;
-            let retry = map_int(&params, "retry", 7200)? as u32;
-            let expire = map_int(&params, "expire", 1209600)? as u32;
-            let minimum = map_int(&params, "minimum", 3600)? as u32;
-            let mname = parse_name(mname)?;
-            let rname = parse_name(rname)?;
-            // Serial 0 in desired state; diff engine preserves current serial
-            let soa = SOA::new(mname, rname, 0, refresh as i32, retry as i32, expire as i32, minimum);
-            st.borrow_mut().add_record("@", RecordType::SOA, RData::SOA(soa))
-        });
+        engine.register_fn(
+            "soa",
+            move |mname: &str,
+                  rname: &str,
+                  params: Map|
+                  -> std::result::Result<(), Box<EvalAltResult>> {
+                let refresh = map_int(&params, "refresh", 43200)? as u32;
+                let retry = map_int(&params, "retry", 7200)? as u32;
+                let expire = map_int(&params, "expire", 1209600)? as u32;
+                let minimum = map_int(&params, "minimum", 3600)? as u32;
+                let mname = parse_name(mname)?;
+                let rname = parse_name(rname)?;
+                // Serial 0 in desired state; diff engine preserves current serial
+                let soa = SOA::new(
+                    mname,
+                    rname,
+                    0,
+                    refresh as i32,
+                    retry as i32,
+                    expire as i32,
+                    minimum,
+                );
+                st.borrow_mut()
+                    .add_record("@", RecordType::SOA, RData::SOA(soa))
+            },
+        );
     }
 
     // a(name, ip)
     {
         let st = state.clone();
-        engine.register_fn("a", move |name: &str, ip: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let addr = ip.parse().map_err(|e| -> Box<EvalAltResult> { format!("invalid IPv4 address '{ip}': {e}").into() })?;
-            st.borrow_mut().add_record(name, RecordType::A, RData::A(A(addr)))
-        });
+        engine.register_fn(
+            "a",
+            move |name: &str, ip: &str| -> std::result::Result<(), Box<EvalAltResult>> {
+                let addr = ip.parse().map_err(|e| -> Box<EvalAltResult> {
+                    format!("invalid IPv4 address '{ip}': {e}").into()
+                })?;
+                st.borrow_mut()
+                    .add_record(name, RecordType::A, RData::A(A(addr)))
+            },
+        );
     }
 
     // aaaa(name, ip6)
     {
         let st = state.clone();
-        engine.register_fn("aaaa", move |name: &str, ip6: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let addr = ip6.parse().map_err(|e| -> Box<EvalAltResult> { format!("invalid IPv6 address '{ip6}': {e}").into() })?;
-            st.borrow_mut().add_record(name, RecordType::AAAA, RData::AAAA(AAAA(addr)))
-        });
+        engine.register_fn(
+            "aaaa",
+            move |name: &str, ip6: &str| -> std::result::Result<(), Box<EvalAltResult>> {
+                let addr = ip6.parse().map_err(|e| -> Box<EvalAltResult> {
+                    format!("invalid IPv6 address '{ip6}': {e}").into()
+                })?;
+                st.borrow_mut()
+                    .add_record(name, RecordType::AAAA, RData::AAAA(AAAA(addr)))
+            },
+        );
     }
 
     // ns(target) - defaults name to @
     {
         let st = state.clone();
-        engine.register_fn("ns", move |target: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let name = parse_name(target)?;
-            st.borrow_mut().add_record("@", RecordType::NS, RData::NS(NS(name)))
-        });
+        engine.register_fn(
+            "ns",
+            move |target: &str| -> std::result::Result<(), Box<EvalAltResult>> {
+                let name = parse_name(target)?;
+                st.borrow_mut()
+                    .add_record("@", RecordType::NS, RData::NS(NS(name)))
+            },
+        );
     }
 
     // ns(name, target)
     {
         let st = state.clone();
-        engine.register_fn("ns", move |name: &str, target: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let target = parse_name(target)?;
-            st.borrow_mut().add_record(name, RecordType::NS, RData::NS(NS(target)))
-        });
+        engine.register_fn(
+            "ns",
+            move |name: &str, target: &str| -> std::result::Result<(), Box<EvalAltResult>> {
+                let target = parse_name(target)?;
+                st.borrow_mut()
+                    .add_record(name, RecordType::NS, RData::NS(NS(target)))
+            },
+        );
     }
 
     // cname(name, target)
     {
         let st = state.clone();
-        engine.register_fn("cname", move |name: &str, target: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let target = parse_name(target)?;
-            st.borrow_mut().add_record(name, RecordType::CNAME, RData::CNAME(CNAME(target)))
-        });
+        engine.register_fn(
+            "cname",
+            move |name: &str, target: &str| -> std::result::Result<(), Box<EvalAltResult>> {
+                let target = parse_name(target)?;
+                st.borrow_mut()
+                    .add_record(name, RecordType::CNAME, RData::CNAME(CNAME(target)))
+            },
+        );
     }
 
     // mx(name, priority, target)
     {
         let st = state.clone();
-        engine.register_fn("mx", move |name: &str, priority: i64, target: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let exchange = parse_name(target)?;
-            let mx = MX::new(priority as u16, exchange);
-            st.borrow_mut().add_record(name, RecordType::MX, RData::MX(mx))
-        });
+        engine.register_fn(
+            "mx",
+            move |name: &str,
+                  priority: i64,
+                  target: &str|
+                  -> std::result::Result<(), Box<EvalAltResult>> {
+                let exchange = parse_name(target)?;
+                let mx = MX::new(priority as u16, exchange);
+                st.borrow_mut()
+                    .add_record(name, RecordType::MX, RData::MX(mx))
+            },
+        );
     }
 
     // txt(name, s1) .. txt(name, s1, s2, s3, s4)
     {
         let st = state.clone();
-        engine.register_fn("txt", move |name: &str, s1: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let txt = TXT::new(vec![s1.to_string()]);
-            st.borrow_mut().add_record(name, RecordType::TXT, RData::TXT(txt))
-        });
+        engine.register_fn(
+            "txt",
+            move |name: &str, s1: &str| -> std::result::Result<(), Box<EvalAltResult>> {
+                let txt = TXT::new(vec![s1.to_string()]);
+                st.borrow_mut()
+                    .add_record(name, RecordType::TXT, RData::TXT(txt))
+            },
+        );
     }
     {
         let st = state.clone();
-        engine.register_fn("txt", move |name: &str, s1: &str, s2: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let txt = TXT::new(vec![s1.to_string(), s2.to_string()]);
-            st.borrow_mut().add_record(name, RecordType::TXT, RData::TXT(txt))
-        });
+        engine.register_fn(
+            "txt",
+            move |name: &str, s1: &str, s2: &str| -> std::result::Result<(), Box<EvalAltResult>> {
+                let txt = TXT::new(vec![s1.to_string(), s2.to_string()]);
+                st.borrow_mut()
+                    .add_record(name, RecordType::TXT, RData::TXT(txt))
+            },
+        );
     }
     {
         let st = state.clone();
-        engine.register_fn("txt", move |name: &str, s1: &str, s2: &str, s3: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let txt = TXT::new(vec![s1.to_string(), s2.to_string(), s3.to_string()]);
-            st.borrow_mut().add_record(name, RecordType::TXT, RData::TXT(txt))
-        });
+        engine.register_fn(
+            "txt",
+            move |name: &str,
+                  s1: &str,
+                  s2: &str,
+                  s3: &str|
+                  -> std::result::Result<(), Box<EvalAltResult>> {
+                let txt = TXT::new(vec![s1.to_string(), s2.to_string(), s3.to_string()]);
+                st.borrow_mut()
+                    .add_record(name, RecordType::TXT, RData::TXT(txt))
+            },
+        );
     }
     {
         let st = state.clone();
-        engine.register_fn("txt", move |name: &str, s1: &str, s2: &str, s3: &str, s4: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let txt = TXT::new(vec![s1.to_string(), s2.to_string(), s3.to_string(), s4.to_string()]);
-            st.borrow_mut().add_record(name, RecordType::TXT, RData::TXT(txt))
-        });
+        engine.register_fn(
+            "txt",
+            move |name: &str,
+                  s1: &str,
+                  s2: &str,
+                  s3: &str,
+                  s4: &str|
+                  -> std::result::Result<(), Box<EvalAltResult>> {
+                let txt = TXT::new(vec![
+                    s1.to_string(),
+                    s2.to_string(),
+                    s3.to_string(),
+                    s4.to_string(),
+                ]);
+                st.borrow_mut()
+                    .add_record(name, RecordType::TXT, RData::TXT(txt))
+            },
+        );
     }
 
     // srv(name, priority, weight, port, target)
     {
         let st = state.clone();
-        engine.register_fn("srv", move |name: &str, priority: i64, weight: i64, port: i64, target: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let target = parse_name(target)?;
-            let srv = SRV::new(priority as u16, weight as u16, port as u16, target);
-            st.borrow_mut().add_record(name, RecordType::SRV, RData::SRV(srv))
-        });
+        engine.register_fn(
+            "srv",
+            move |name: &str,
+                  priority: i64,
+                  weight: i64,
+                  port: i64,
+                  target: &str|
+                  -> std::result::Result<(), Box<EvalAltResult>> {
+                let target = parse_name(target)?;
+                let srv = SRV::new(priority as u16, weight as u16, port as u16, target);
+                st.borrow_mut()
+                    .add_record(name, RecordType::SRV, RData::SRV(srv))
+            },
+        );
     }
 
     // caa(name, tag, value)
     {
         let st = state.clone();
-        engine.register_fn("caa", move |name: &str, tag: &str, value: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let issuer = parse_name(value)?;
-            let caa = match tag {
-                "issue" => CAA::new_issue(false, Some(issuer), vec![]),
-                "issuewild" => CAA::new_issuewild(false, Some(issuer), vec![]),
-                _ => {
-                    return Err(format!("unsupported CAA tag '{tag}'; use 'issue' or 'issuewild'").into());
-                }
-            };
-            st.borrow_mut().add_record(name, RecordType::CAA, RData::CAA(caa))
-        });
+        engine.register_fn(
+            "caa",
+            move |name: &str,
+                  tag: &str,
+                  value: &str|
+                  -> std::result::Result<(), Box<EvalAltResult>> {
+                let issuer = parse_name(value)?;
+                let caa = match tag {
+                    "issue" => CAA::new_issue(false, Some(issuer), vec![]),
+                    "issuewild" => CAA::new_issuewild(false, Some(issuer), vec![]),
+                    _ => {
+                        return Err(format!(
+                            "unsupported CAA tag '{tag}'; use 'issue' or 'issuewild'"
+                        )
+                        .into());
+                    }
+                };
+                st.borrow_mut()
+                    .add_record(name, RecordType::CAA, RData::CAA(caa))
+            },
+        );
     }
 
     // openpgpkey(name, base64_key) - RFC 7929
     {
         let st = state.clone();
-        engine.register_fn("openpgpkey", move |name: &str, key: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let stripped: String = key.chars().filter(|c| !c.is_whitespace()).collect();
-            let bytes = BASE64.decode(&stripped).map_err(|e| -> Box<EvalAltResult> {
-                format!("invalid base64 OPENPGPKEY data: {e}").into()
-            })?;
-            let pgp = OPENPGPKEY::new(bytes);
-            st.borrow_mut().add_record(name, RecordType::OPENPGPKEY, RData::OPENPGPKEY(pgp))
-        });
+        engine.register_fn(
+            "openpgpkey",
+            move |name: &str, key: &str| -> std::result::Result<(), Box<EvalAltResult>> {
+                let stripped: String = key.chars().filter(|c| !c.is_whitespace()).collect();
+                let bytes = BASE64
+                    .decode(&stripped)
+                    .map_err(|e| -> Box<EvalAltResult> {
+                        format!("invalid base64 OPENPGPKEY data: {e}").into()
+                    })?;
+                let pgp = OPENPGPKEY::new(bytes);
+                st.borrow_mut()
+                    .add_record(name, RecordType::OPENPGPKEY, RData::OPENPGPKEY(pgp))
+            },
+        );
     }
 
     // keep(name, type) - externally managed
     {
         let st = state.clone();
-        engine.register_fn("keep", move |name: &str, rtype: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-            let rtype: RecordType = rtype.parse().map_err(|e| -> Box<EvalAltResult> {
-                format!("invalid record type '{rtype}': {e}").into()
-            })?;
-            let mut s = st.borrow_mut();
-            let domain = s.current_domain()?.to_owned();
-            let fqdn = normalize_name(name, &domain);
-            let zone = s.current_zone_mut()?;
-            zone.keeps.push(KeepRule { name: fqdn, rtype });
-            Ok(())
-        });
+        engine.register_fn(
+            "keep",
+            move |name: &str, rtype: &str| -> std::result::Result<(), Box<EvalAltResult>> {
+                let rtype: RecordType = rtype.parse().map_err(|e| -> Box<EvalAltResult> {
+                    format!("invalid record type '{rtype}': {e}").into()
+                })?;
+                let mut s = st.borrow_mut();
+                let domain = s.current_domain()?.to_owned();
+                let fqdn = normalize_name(name, &domain);
+                let zone = s.current_zone_mut()?;
+                zone.keeps.push(KeepRule { name: fqdn, rtype });
+                Ok(())
+            },
+        );
     }
 
     // env(key) - returns value or ()

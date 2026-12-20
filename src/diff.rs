@@ -8,38 +8,33 @@ use crate::dns::record::{Change, KeepRule, Record, is_filtered_type};
 /// Records matching `keeps` rules (name + type) are never deleted.
 /// DNSSEC infrastructure records are always skipped.
 /// SOA records are compared ignoring the serial number.
-pub fn compute_changes(
-    desired: &[Record],
-    current: &[Record],
-    keeps: &[KeepRule],
-) -> Vec<Change> {
+pub fn compute_changes(desired: &[Record], current: &[Record], keeps: &[KeepRule]) -> Vec<Change> {
     let mut changes = Vec::new();
 
     // Handle SOA separately: compare all fields except serial
     if let (Some(desired_soa), Some(current_soa)) = (
         desired.iter().find(|r| r.rtype == RecordType::SOA),
         current.iter().find(|r| r.rtype == RecordType::SOA),
-    )
-        && soa_fields_differ(desired_soa, current_soa)
+    ) && soa_fields_differ(desired_soa, current_soa)
     {
-            // Build the update SOA with the current serial
-            let mut updated = desired_soa.clone();
-            if let (RData::SOA(desired_data), RData::SOA(current_data)) =
-                (&desired_soa.rdata, &current_soa.rdata)
-            {
-                updated.rdata = RData::SOA(SOA::new(
-                    desired_data.mname().clone(),
-                    desired_data.rname().clone(),
-                    current_data.serial(),
-                    desired_data.refresh(),
-                    desired_data.retry(),
-                    desired_data.expire(),
-                    desired_data.minimum(),
-                ));
-                updated.ttl = desired_soa.ttl;
-            }
-            changes.push(Change::Delete(current_soa.clone()));
-            changes.push(Change::Add(updated));
+        // Build the update SOA with the current serial
+        let mut updated = desired_soa.clone();
+        if let (RData::SOA(desired_data), RData::SOA(current_data)) =
+            (&desired_soa.rdata, &current_soa.rdata)
+        {
+            updated.rdata = RData::SOA(SOA::new(
+                desired_data.mname().clone(),
+                desired_data.rname().clone(),
+                current_data.serial(),
+                desired_data.refresh(),
+                desired_data.retry(),
+                desired_data.expire(),
+                desired_data.minimum(),
+            ));
+            updated.ttl = desired_soa.ttl;
+        }
+        changes.push(Change::Delete(current_soa.clone()));
+        changes.push(Change::Add(updated));
     }
 
     // Records to delete: in current but not in desired, and not kept
@@ -85,16 +80,16 @@ fn soa_fields_differ(desired: &Record, current: &Record) -> bool {
 
 /// Check if a record matches any keep rule.
 fn is_kept(record: &Record, keeps: &[KeepRule]) -> bool {
-    keeps.iter().any(|k| {
-        record.name.eq_ignore_ascii_case(&k.name) && record.rtype == k.rtype
-    })
+    keeps
+        .iter()
+        .any(|k| record.name.eq_ignore_ascii_case(&k.name) && record.rtype == k.rtype)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hickory_proto::rr::rdata::{A, TXT};
     use hickory_proto::rr::Name;
+    use hickory_proto::rr::rdata::{A, TXT};
     use std::net::Ipv4Addr;
 
     fn a_rec(name: &str, ttl: u32, ip: &str) -> Record {

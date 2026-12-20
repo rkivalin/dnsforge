@@ -254,7 +254,11 @@ fn write_entries(entries: &[KeyEntry]) -> Result<()> {
 
     let mut content = String::new();
     for entry in entries {
-        let enc = if entry.encrypted { "encrypted" } else { "plain" };
+        let enc = if entry.encrypted {
+            "encrypted"
+        } else {
+            "plain"
+        };
         content.push_str(&format!(
             "{}:{}:{}:{}:{}\n",
             entry.name, entry.tsig_name, entry.algorithm, enc, entry.data
@@ -376,8 +380,8 @@ fn decrypt_secret(data: &str, password: &str) -> Result<Vec<u8>> {
     let cipher =
         Aes256Gcm::new_from_slice(&key).map_err(|e| Error::Key(format!("cipher error: {e}")))?;
 
-    let nonce = Nonce::try_from(nonce_bytes)
-        .map_err(|_| Error::Key("invalid nonce length".to_string()))?;
+    let nonce =
+        Nonce::try_from(nonce_bytes).map_err(|_| Error::Key("invalid nonce length".to_string()))?;
     cipher
         .decrypt(&nonce, ciphertext)
         .map_err(|_| Error::Key("decryption failed (wrong password?)".to_string()))
@@ -399,7 +403,10 @@ mod tests {
     #[test]
     fn encrypt_decrypt_round_trip() {
         let blob = encrypt_secret(b"some-tsig-secret", "hunter2").unwrap();
-        assert_eq!(decrypt_secret(&blob, "hunter2").unwrap(), b"some-tsig-secret");
+        assert_eq!(
+            decrypt_secret(&blob, "hunter2").unwrap(),
+            b"some-tsig-secret"
+        );
         assert!(decrypt_secret(&blob, "wrong").is_err());
     }
 

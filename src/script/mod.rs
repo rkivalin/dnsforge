@@ -38,17 +38,17 @@ pub fn evaluate_file(path: &Path) -> Result<Vec<ZoneDefinition>> {
 
         register_builtins(&mut engine, state.clone());
 
-        let ast = engine.compile_file(path.into()).map_err(|e| Error::Script {
-            file: path.display().to_string(),
-            message: e.to_string(),
-        })?;
-
-        engine
-            .run_ast(&ast)
+        let ast = engine
+            .compile_file(path.into())
             .map_err(|e| Error::Script {
                 file: path.display().to_string(),
                 message: e.to_string(),
             })?;
+
+        engine.run_ast(&ast).map_err(|e| Error::Script {
+            file: path.display().to_string(),
+            message: e.to_string(),
+        })?;
     }
 
     let state = Rc::try_unwrap(state)
@@ -107,4 +107,3 @@ zone(c::domain, "test-key");
         fs::remove_dir_all(&dir).ok();
     }
 }
-

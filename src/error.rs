@@ -17,7 +17,6 @@ pub enum Error {
     #[error("key error: {0}")]
     Key(String),
 
-
     #[error(transparent)]
     Io(#[from] std::io::Error),
 

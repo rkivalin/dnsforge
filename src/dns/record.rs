@@ -107,8 +107,7 @@ const FILTERED_TYPES: &[RecordType] = &[
 
 /// Check if a record type should be filtered from AXFR results.
 pub fn is_filtered_type(rtype: RecordType) -> bool {
-    FILTERED_TYPES.contains(&rtype)
-        || matches!(rtype, RecordType::Unknown(..))
+    FILTERED_TYPES.contains(&rtype) || matches!(rtype, RecordType::Unknown(..))
 }
 
 /// Normalize a record name: lowercase, ensure trailing dot.
@@ -139,7 +138,10 @@ mod tests {
         assert_eq!(normalize_name("@", "example.com"), "example.com.");
         assert_eq!(normalize_name("www", "example.com"), "www.example.com.");
         assert_eq!(normalize_name("www", "example.com."), "www.example.com.");
-        assert_eq!(normalize_name("mail.example.com.", "example.com"), "mail.example.com.");
+        assert_eq!(
+            normalize_name("mail.example.com.", "example.com"),
+            "mail.example.com."
+        );
         assert_eq!(normalize_name("WWW", "EXAMPLE.COM"), "www.example.com.");
     }
 
