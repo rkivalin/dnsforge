@@ -410,8 +410,8 @@ mod tests {
         assert!(decrypt_secret(&blob, "wrong").is_err());
     }
 
-    // Blob produced by the pre-upgrade stack (aes-gcm 0.10, argon2 0.5,
-    // rand 0.8); guards on-disk keystore compatibility across crypto bumps.
+    // A blob encrypted with aes-gcm 0.10, argon2 0.5 and rand 0.8, as a
+    // keystore on disk may still hold.
     #[test]
     fn decrypts_legacy_blob() {
         let blob = "BrQjqaqKh7TEYH541MJ+M6PdmEt+Arj3s3+mz1nOsITL3KGxOl6LI+0jG4w6gHmGwhwQk4syJ97ZPA2RHjBEgo0=";
