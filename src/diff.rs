@@ -121,14 +121,14 @@ mod tests {
 
     #[test]
     fn test_no_changes() {
-        let records = vec![a_rec("www.example.com.", 3600, "1.2.3.4")];
+        let records = vec![a_rec("www.example.com.", 3600, "192.0.2.1")];
         let changes = compute_changes(&records, &records, &[]);
         assert!(changes.is_empty());
     }
 
     #[test]
     fn test_add_record() {
-        let desired = vec![a_rec("www.example.com.", 3600, "1.2.3.4")];
+        let desired = vec![a_rec("www.example.com.", 3600, "192.0.2.1")];
         let current = vec![];
         let changes = compute_changes(&desired, &current, &[]);
         assert_eq!(changes.len(), 1);
@@ -138,7 +138,7 @@ mod tests {
     #[test]
     fn test_delete_record() {
         let desired = vec![];
-        let current = vec![a_rec("old.example.com.", 3600, "5.6.7.8")];
+        let current = vec![a_rec("old.example.com.", 3600, "192.0.2.2")];
         let changes = compute_changes(&desired, &current, &[]);
         assert_eq!(changes.len(), 1);
         assert!(!changes[0].is_add());
@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn test_keep_rule_prevents_deletion() {
         let desired = vec![];
-        let current = vec![a_rec("pf.example.com.", 3600, "10.0.0.1")];
+        let current = vec![a_rec("pf.example.com.", 3600, "192.0.2.3")];
         let keeps = vec![KeepRule {
             name: "pf.example.com.".to_string(),
             rtype: RecordType::A,
@@ -158,8 +158,8 @@ mod tests {
 
     #[test]
     fn test_ttl_change_causes_update() {
-        let desired = vec![a_rec("www.example.com.", 7200, "1.2.3.4")];
-        let current = vec![a_rec("www.example.com.", 3600, "1.2.3.4")];
+        let desired = vec![a_rec("www.example.com.", 7200, "192.0.2.1")];
+        let current = vec![a_rec("www.example.com.", 3600, "192.0.2.1")];
         let changes = compute_changes(&desired, &current, &[]);
         assert_eq!(changes.len(), 2);
     }

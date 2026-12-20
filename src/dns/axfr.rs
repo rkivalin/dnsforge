@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn test_single_message_transfer() {
         let mut c = AxfrCollector::new();
-        let done = c.ingest(&[soa_rr(), a_rr("a.example.com.", [1, 2, 3, 4]), soa_rr()]);
+        let done = c.ingest(&[soa_rr(), a_rr("a.example.com.", [192, 0, 2, 1]), soa_rr()]);
         assert!(done);
         let records = c.finish("example.com").unwrap();
         assert_eq!(records.len(), 2); // opening SOA + A, closing SOA excluded
@@ -181,8 +181,8 @@ mod tests {
     #[test]
     fn test_multi_message_transfer() {
         let mut c = AxfrCollector::new();
-        assert!(!c.ingest(&[soa_rr(), a_rr("a.example.com.", [1, 2, 3, 4])]));
-        assert!(c.ingest(&[a_rr("b.example.com.", [5, 6, 7, 8]), soa_rr()]));
+        assert!(!c.ingest(&[soa_rr(), a_rr("a.example.com.", [192, 0, 2, 1])]));
+        assert!(c.ingest(&[a_rr("b.example.com.", [192, 0, 2, 2]), soa_rr()]));
         let records = c.finish("example.com").unwrap();
         assert_eq!(records.len(), 3);
         assert!(records.iter().any(|r| r.name == "b.example.com."));
@@ -191,7 +191,11 @@ mod tests {
     #[test]
     fn test_records_after_closing_soa_ignored() {
         let mut c = AxfrCollector::new();
-        assert!(c.ingest(&[soa_rr(), soa_rr(), a_rr("late.example.com.", [1, 1, 1, 1])]));
+        assert!(c.ingest(&[
+            soa_rr(),
+            soa_rr(),
+            a_rr("late.example.com.", [192, 0, 2, 3])
+        ]));
         let records = c.finish("example.com").unwrap();
         assert_eq!(records.len(), 1); // only the opening SOA
     }
@@ -199,7 +203,7 @@ mod tests {
     #[test]
     fn test_incomplete_transfer_rejected() {
         let mut c = AxfrCollector::new();
-        assert!(!c.ingest(&[soa_rr(), a_rr("a.example.com.", [1, 2, 3, 4])]));
+        assert!(!c.ingest(&[soa_rr(), a_rr("a.example.com.", [192, 0, 2, 1])]));
         let err = c.finish("example.com").unwrap_err();
         assert!(err.to_string().contains("incomplete"));
     }
@@ -207,7 +211,7 @@ mod tests {
     #[test]
     fn test_no_soa_rejected() {
         let mut c = AxfrCollector::new();
-        assert!(!c.ingest(&[a_rr("a.example.com.", [1, 2, 3, 4])]));
+        assert!(!c.ingest(&[a_rr("a.example.com.", [192, 0, 2, 1])]));
         let err = c.finish("example.com").unwrap_err();
         assert!(err.to_string().contains("no SOA"));
     }

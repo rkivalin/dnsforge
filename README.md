@@ -202,7 +202,7 @@ fn mail_records() {
 // Split-horizon with shared logic
 zone("example.com", "internal-key", "internal");
 mail_records();
-a("@", "10.0.0.1");
+a("@", "192.0.2.1");
 
 zone("example.com", "external-key", "external");
 mail_records();
