@@ -51,3 +51,7 @@ base64 = "0.23"
 
 # Futures
 futures-core = "0.3"
+
+[dev-dependencies]
+# The functions that an engine has, which the tests compare with the table
+rhai = { version = "1", features = ["internals"] }
