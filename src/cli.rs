@@ -3,7 +3,11 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "dnsforge", about = "Declarative DNS zone manager")]
+#[command(
+    name = "dnsforge",
+    version = crate::VERSION,
+    about = "Declarative DNS zone manager"
+)]
 pub struct Cli {
     /// Increase verbosity (-v, -vv, -vvv)
     #[arg(short, long, action = clap::ArgAction::Count, global = true)]
@@ -79,4 +83,22 @@ pub enum ColorMode {
     Auto,
     Always,
     Never,
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::error::ErrorKind;
+
+    use super::*;
+
+    #[test]
+    fn version_flags_print_the_version() {
+        for flag in ["--version", "-V"] {
+            let Err(error) = Cli::try_parse_from(["dnsforge", flag]) else {
+                panic!("{flag} parsed as a command");
+            };
+            assert_eq!(error.kind(), ErrorKind::DisplayVersion);
+            assert_eq!(error.to_string(), format!("dnsforge {}\n", crate::VERSION));
+        }
+    }
 }

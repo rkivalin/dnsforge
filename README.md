@@ -21,6 +21,8 @@ Declarative DNS zone manager. Define your DNS zones in [Rhai](https://rhai.rs/) 
 cargo install --path .
 ```
 
+A build from source reports the version in `Cargo.toml`, unless `DNSFORGE_VERSION` in the environment of the build names another.
+
 ### Arch Linux
 
 ```sh
