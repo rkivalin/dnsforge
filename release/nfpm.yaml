@@ -1,0 +1,49 @@
+# The .deb and Arch packages of a release. The Dockerfile builds them with
+# nFPM, with ARCH, DNSFORGE_VERSION and GLIBC, the newest version of glibc
+# that the binary needs, in the environment.
+
+name: dnsforge
+arch: ${ARCH}
+platform: linux
+version: ${DNSFORGE_VERSION}
+version_schema: none
+release: 1
+section: admin
+priority: optional
+maintainer: Roman Kivalin <roman@shl.dev>
+description: Declarative DNS zone manager with Rhai scripting
+homepage: https://github.com/rkivalin/dnsforge
+license: MIT
+
+contents:
+  - src: out/dnsforge
+    dst: /usr/bin/dnsforge
+    file_info:
+      mode: 0755
+  - src: examples/example.rhai
+    dst: /usr/share/doc/dnsforge/examples/example.rhai
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/doc/dnsforge/copyright
+    packager: deb
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/licenses/dnsforge/LICENSE
+    packager: archlinux
+    file_info:
+      mode: 0644
+
+archlinux:
+  packager: Roman Kivalin <roman@shl.dev>
+
+overrides:
+  deb:
+    depends:
+      - libc6 (>= ${GLIBC})
+      - libgcc-s1
+  archlinux:
+    depends:
+      - glibc
+      - libgcc
