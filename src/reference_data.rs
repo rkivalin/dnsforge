@@ -70,17 +70,13 @@ mod tests {
     use super::*;
     use crate::script::builtins::tests::{call, registered};
 
-    /// The folder of the docs, or `None` in a build from `src` alone, which
-    /// has no docs to check, as in the test step of the Dockerfile.
-    fn docs() -> Option<PathBuf> {
-        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("doc");
-        docs.is_dir().then_some(docs)
+    fn docs() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("doc")
     }
 
     #[test]
     fn describes_the_code_in_the_reference() {
-        let Some(docs) = docs() else { return };
-        let path = docs.join("reference.json");
+        let path = docs().join("reference.json");
         let reference = reference().to_json();
         if env::var_os("DNSFORGE_UPDATE_REFERENCE").is_some() {
             fs::write(&path, &reference).unwrap();
@@ -95,14 +91,12 @@ mod tests {
 
     #[test]
     fn names_each_variable_of_the_environment_in_the_documentation() {
-        let Some(docs) = docs() else { return };
-        reference().assert_environment_documented(&docs);
+        reference().assert_environment_documented(&docs());
     }
 
     #[test]
     fn has_the_page_and_the_heading_of_each_guide() {
-        let Some(docs) = docs() else { return };
-        reference().assert_guides_exist(&docs);
+        reference().assert_guides_exist(&docs());
     }
 
     /// A call in Rhai code: the name of the function and the number of its
@@ -220,8 +214,7 @@ mod tests {
 
     #[test]
     fn calls_each_function_in_an_example_and_only_functions_that_exist() {
-        let Some(docs) = docs() else { return };
-        let zones = fs::read_to_string(docs.join("zones.md")).unwrap();
+        let zones = fs::read_to_string(docs().join("zones.md")).unwrap();
         let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/example.rhai");
         let example = fs::read_to_string(example).unwrap();
         let (example_calls, example_defined) = calls(&example);
@@ -258,8 +251,7 @@ mod tests {
 
     #[test]
     fn names_each_function_in_the_guide_and_only_functions_that_exist() {
-        let Some(docs) = docs() else { return };
-        let zones = fs::read_to_string(docs.join("zones.md")).unwrap();
+        let zones = fs::read_to_string(docs().join("zones.md")).unwrap();
         let unnamed: Vec<&str> = FUNCTIONS
             .iter()
             .map(|function| function.name)

@@ -33,6 +33,8 @@ EOF
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src src
+COPY examples examples
+COPY doc doc
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=dnsforge-cargo-registry \
     --mount=type=cache,target=/src/target,id=dnsforge-target-$TARGETARCH <<EOF
 set -eu
