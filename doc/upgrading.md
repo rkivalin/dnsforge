@@ -3,10 +3,11 @@
 ## Versions
 
 A version of dnsforge is `1.N`, where N counts the commits of dnsforge, so
-each release has a greater number than the one before, by the commits
-between them. The number promises nothing about what changed: this page
-lists what each upgrade asks of its user, newest first, and an upgrade
-that it doesn't list asks nothing. The notes of each release, on its [GitHub
+versions only go up, though not one by one. The first number goes up only
+when an upgrade can't be taken without a change to what uses dnsforge,
+such as the zone files or the scripts that run it. This page lists what
+each upgrade asks of its user, newest first, and an upgrade that it doesn't
+list asks nothing. The notes of each release, on its [GitHub
 release](https://github.com/rkivalin/dnsforge/releases) and in its signed
 tag, say what changed.
 
