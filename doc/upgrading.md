@@ -1,0 +1,72 @@
+# Upgrading
+
+## Versions
+
+A version of dnsforge is `1.N`, where N counts the commits of dnsforge, so
+each release has a greater number than the one before, by the commits
+between them. The number promises nothing about what changed: this page
+lists what each upgrade asks of its user, newest first, and an upgrade
+that it doesn't list asks nothing. The notes of each release, on its [GitHub
+release](https://github.com/rkivalin/dnsforge/releases) and in its signed
+tag, say what changed.
+
+`dnsforge --version` prints the version that runs.
+
+## Upgrading dnsforge
+
+Install the new release as the first one was installed
+([Installing dnsforge](install.md)):
+
+- Debian and Ubuntu: `sudo apt install ./dnsforge_<version>-1_amd64.deb`.
+- Arch Linux: `sudo pacman -U dnsforge-<version>-1-x86_64.pkg.tar.zst`.
+- macOS: `brew upgrade dnsforge`.
+- The binary: replace `/usr/local/bin/dnsforge` with the new one.
+- From source: `git pull`, then build again.
+
+dnsforge keeps nothing but the keystore, whose format hasn't changed since
+the first release, and the zone files are the user's own. Then read what
+this page lists for the versions since the one that ran.
+
+## From 0.x to 1.x
+
+0.4.0 was the last release numbered `0.x`, and the next is the first
+numbered `1.N`. The packages of 1.x upgrade those of 0.x, as their
+versions are greater for apt, pacman and Homebrew alike. What changes:
+
+- **Releases are signed.** `SHA256SUMS.asc` signs the checksums of each
+  release, and its tag is signed with the same key
+  ([Checking a download](install.md#checking-a-download)).
+- **The archives of the binary have new names**, with the version and the
+  architecture: `dnsforge-<version>-x86_64-linux.tar.gz` and
+  `dnsforge-<version>-aarch64-linux.tar.gz`, where 0.x had
+  `dnsforge-linux-amd64.tar.gz` and `dnsforge-linux-arm64.tar.gz`. A
+  script that downloads the archive needs the new name.
+- **Arch Linux has a package for aarch64 too**,
+  `dnsforge-<version>-1-aarch64.pkg.tar.zst`, beside the one for x86_64.
+  The `.deb` packages keep their names.
+- **The packages name what they depend on**, glibc 2.35 or later and
+  libgcc, which Debian 12, Ubuntu 22.04 and their successors have, and
+  install an example of a zone file as
+  `/usr/share/doc/dnsforge/examples/example.rhai`.
+- **The source has no `PKGBUILD` and no `debian` folder any more**, and no
+  `CHANGELOG.md`. Where `makepkg -si` built the package from a checkout,
+  install the package of the release.
+- **macOS is served by Homebrew alone.** The releases no longer have
+  archives for macOS, `dnsforge-macos-amd64.tar.gz` and
+  `dnsforge-macos-arm64.tar.gz`, and Homebrew builds dnsforge from source
+  rather than installing those archives. Remove a dnsforge that came from
+  such an archive, and install it with
+  `brew install rkivalin/tap/dnsforge`. One that came from Homebrew
+  upgrades with `brew upgrade dnsforge`, which takes longer than it did, as
+  it builds.
+- **`dnsforge --version` prints the version**, which 0.x had no option for.
+
+The keystore and the zone files of 0.x need no change.
+
+## From 0.3.0 or earlier to 0.4.0 or later
+
+A relative path in an `import` of a zone file is taken from the folder of
+the zone file that dnsforge was given, where 0.3.0 and earlier took it
+from the current directory. A zone file whose imports only worked when
+dnsforge ran from a certain directory needs its paths written from its own
+folder ([Modules](zones.md#modules)).

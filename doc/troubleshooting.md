@@ -1,0 +1,121 @@
+# Troubleshooting
+
+dnsforge reports an error on the standard error as `Error:` and a message,
+and exits with 1. An error in a zone file names the file, and ends with
+where in it the script stopped:
+
+```
+Error: script error in example.com.rhai: Syntax error: Expecting ';' to terminate this statement (line 1, position 27)
+```
+
+The tables below quote the messages without `Error:`, with `…` for what
+differs from one error to the next. `-v` logs what dnsforge did up to the
+error ([The output](running.md#the-output)), and the log of the DNS server
+often says why it refused a request.
+
+## Zone files
+
+These come from `check`, a dry run and `apply` alike: the message begins
+with `script error in` and the name of the file.
+
+| The message says | What it means and what to do |
+| ---------------- | ---------------------------- |
+| `Syntax error: …` | The script isn't valid Rhai, as at a missing `;` or quote. The position is where the parser stopped, at or after the mistake. |
+| `Function not found: mx (…)` | A function that dnsforge doesn't have, or a call with the wrong number of arguments or a string where a number goes, as in `mx("@", "10", …)`. The parentheses list the types of the arguments that the call gave: a `()` among them is a value that isn't set, such as `env()` of a variable that the environment doesn't have ([Variables and the environment](zones.md#variables-and-the-environment)). |
+| `Variable not found: …` | A name that the script doesn't define, or a variable of `let` used inside a function, which sees only its arguments and the constants through `global::` ([Functions](zones.md#functions)). |
+| `Runtime error: no server defined; call server() before zone()` | A `zone()` comes before any `server()`. |
+| `Runtime error: no zone defined yet; call zone() first` | A record or a keep rule comes before any `zone()`. |
+| `no zones defined` | The file, with what it imports, has no `zone()`. |
+| `Runtime error: invalid IPv4 address '…': invalid IPv4 address syntax` | `a()` takes an IPv4 address alone, without a prefix length. The same with IPv6 is from `aaaa()`. |
+| `Runtime error: invalid DNS name '…': …` | A target, or a name of the SOA record or of a CAA record, isn't a DNS name, as with two dots in a row. |
+| `Runtime error: unsupported CAA tag '…'; use 'issue' or 'issuewild'` | dnsforge writes no other CAA tags ([Certificate authorities](zones.md#certificate-authorities)). |
+| `Runtime error: invalid record type '…': record type string unknown: …` | `keep()` takes a type in upper case, such as `"TXT"`. |
+| `Runtime error: SOA parameter '…' must be an integer` | A timer of `soa()` is a string, such as `"1h"`, rather than a number of seconds. |
+| `Runtime error: invalid base64 OPENPGPKEY data: …` | The key of `openpgpkey()` isn't base64. |
+| `Too many operations` | The script ran 100 000 operations, as a loop that never ends does. |
+| `Cannot open script file '…': No such file or directory (os error 2)` | The path of a zone file is wrong. |
+| `Module not found: …` | An `import` names a file that isn't there. Its path is taken from the folder of the file that dnsforge was given, and is written with `.rhai` ([Modules](zones.md#modules)). |
+
+## TSIG keys
+
+| The message says | What it means and what to do |
+| ---------------- | ---------------------------- |
+| `key … not found in …/dnsforge/keys.txt` | The keystore has no key of the name that `zone()` gives, or that `key remove` names. `dnsforge key list` lists the names, and the path is the keystore that this user has ([Where the keystore is](keys.md#where-the-keystore-is)). |
+| `key error: failed to read password: No such device or address (os error 6)` | dnsforge has no terminal to ask on: an encrypted key in a run from cron or CI, or `key add` without a terminal ([Without a prompt](keys.md#without-a-prompt)). |
+| `key error: decryption failed (wrong password?)` | The password isn't the key's. The run stops before any zone is read. |
+| `key error: key '…' already exists` | `key add` found the name in the keystore. Remove the key first, or store the new one under another with `--name`. |
+| `key error: passwords do not match` | The two passwords that `key add` asked for differ. Nothing is stored. |
+| `key error: missing key name in BIND key file` | The key file isn't one key in BIND's format, with `key`, `algorithm` and `secret` each on a line of its own. The same with `missing algorithm` or `missing secret`. |
+| `key error: invalid base64 in key secret: …` | The secret of the key file isn't base64. |
+| `No such file or directory (os error 2)` | The key file that `key add` names isn't there. |
+| `DNS error: unsupported TSIG algorithm: …` | The key is for an algorithm that dnsforge doesn't sign with, such as `hmac-md5`. Make a key for `hmac-sha256` ([The TSIG key](server.md#the-tsig-key)). |
+| `key error: …/keys.txt:…: invalid format (expected name:tsig-name:algorithm:encryption:data)` | A line of the keystore was edited into something else ([Where the keystore is](keys.md#where-the-keystore-is)). The same with `unknown encryption type`. |
+| `key error: could not determine data directory` | The user has no home directory that dnsforge can find, as when `HOME` isn't set. |
+
+## Reaching the server
+
+| The message says | What it means and what to do |
+| ---------------- | ---------------------------- |
+| `DNS error: failed to resolve DNS server '…': failed to lookup address information: …` | The host's resolver can't find the name in `server()`. An IPv6 address in `server()` gives this too: it is written in brackets with a port, as in `"[2001:db8::53]:53"` ([`server(addr)`](zones.md#serveraddr)). |
+| `DNS error: AXFR connection to …:53 failed: io error: Connection refused (os error 111)` | Nothing takes TCP connections at that address and port: the server doesn't run there, or doesn't listen on TCP, or a firewall refuses. `No route to host` and `Network is unreachable` are the same on the way there. |
+| `DNS error: AXFR for … returned no SOA record (zone transfer may have been denied)` | The server took the connection, but sent no zone within 30 seconds, or a transfer with no records. |
+
+## Reading the zone
+
+| The message says | What it means and what to do |
+| ---------------- | ---------------------------- |
+| `DNS error: AXFR for … failed: server responded with Query Refused` | The server refused the zone transfer to this key. In BIND, `allow-transfer` of the zone names the key ([BIND 9](server.md#bind-9)), and the log says `zone transfer … denied`. |
+| `DNS error: AXFR for … failed: server responded with Not authorized` | The server doesn't serve the zone: a typo in `zone()` or in `server()`, or, with split views, the view that the key chooses doesn't have the zone. |
+| `DNS error: AXFR query for … failed: Please file an issue with https://github.com/hickory-dns/hickory-dns to support truncated HMACs with TSIG` | The server refused the signature of the request, and the DNS library that dnsforge uses reports that in these words. The key's name or its secret differs from the server's: BIND's log says `tsig verify failure (BADSIG)` for a secret that differs, and `(BADKEY)` for a name that it doesn't know. The clocks of the two hosts have to agree within 5 minutes too ([The DNS server](server.md)). |
+| `DNS error: AXFR for … ended before the closing SOA record (incomplete transfer)` | The transfer stopped part of the way. dnsforge compares nothing with a part of a zone: run it again. |
+
+## Applying the changes
+
+The errors of `apply`, after the question. Each zone's changes are one
+update: a zone whose update fails has none of its changes, and the zones
+before it have all of theirs ([Applying](running.md#applying)).
+
+| The message says | What it means and what to do |
+| ---------------- | ---------------------------- |
+| `DNS error: update REFUSED by server (check TSIG key and update-policy)` | The server refused the update, all of it. In BIND, `update-policy` doesn't allow the key to change every record of the zone: it needs `grant … zonesub ANY;`, as NS and SOA records are left out without `ANY` ([BIND 9](server.md#bind-9)). The log says `rejected by secure update (REFUSED)`. BIND also refuses updates while a zone is frozen. |
+| `DNS error: DNS update failed: proto error: char data length exceeds 255: …` | A string of a TXT record has more than 255 bytes: split it into several strings ([Text](zones.md#text)). dnsforge sent nothing. |
+| `DNS error: invalid record name '…': …` | The name of a record isn't a DNS name, as with two dots in a row. `check` and a dry run don't find this one. |
+| `DNS error: server is not authoritative for this zone (NOTAUTH)` | The server doesn't serve the zone, or not to this key. |
+| `DNS error: update name is not within the zone (NOTZONE)` | A record's name ends with a dot and is outside the zone. Names relative to the zone can't be outside it ([Names](zones.md#names)). |
+| `DNS error: server responded with …` | The server answered the update with another error, which it names. Its log says more. |
+| `DNS error: update connection to … failed: …` | The server took the zone transfer but not the connection of the update. |
+
+## Changes that come back on every run
+
+`apply` said `Done.`, and the next dry run shows the same changes again.
+The server applied the update in a way that differs from the zone file:
+
+- **The SOA record.** BIND ignores the SOA record of an update that keeps
+  the serial, and logs `SOA update failed to increment serial, ignoring
+  it`. Write `soa()` as the server has the record, or leave it out
+  ([The SOA record](zones.md#the-soa-record)).
+- **A target without its dot.** `cname("www", "example.com")` puts
+  `example.com.` on the server, and dnsforge takes the two for different
+  names. End targets with a dot ([Names](zones.md#names)).
+- **Records of one name and type with different TTLs.** The server keeps
+  one TTL for all of them ([`ttl(seconds)`](zones.md#ttlseconds)).
+- **No NS record for the zone, or not all of them.** BIND keeps the last NS
+  record of a zone, and logs `attempt to delete last NS ignored`. List the
+  zone's NS records ([Name servers and
+  delegations](zones.md#name-servers-and-delegations)).
+- **Two CNAME records for one name.** A name has one CNAME, and the server
+  keeps the last that it got.
+
+## Nothing is applied
+
+`apply` that runs from a script without `--no-confirm` reads its answer
+from the standard input, takes anything but `y` or `Y` for no, says
+`Aborted.` and exits with 0. Give it `--no-confirm` ([From a script or
+CI](running.md#from-a-script-or-ci)).
+
+## The command line
+
+| The message says | What it means and what to do |
+| ---------------- | ---------------------------- |
+| `config error: no zones matched the --zone filter` | No zone of the files has the domain or the view that `--zone` names ([Selecting zones](running.md#selecting-zones)). |
+| `error: unexpected argument '…' found` | An option that the command doesn't have. dnsforge exits with 2, and `--help` lists the options. |

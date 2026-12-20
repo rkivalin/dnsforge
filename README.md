@@ -1,238 +1,115 @@
 # dnsforge
 
-Declarative DNS zone manager. Define your DNS zones in [Rhai](https://rhai.rs/) scripts, and dnsforge will compute the diff against the live zone (via AXFR) and apply changes (via RFC 2136 dynamic updates).
+dnsforge manages DNS zones that are written as scripts. Each zone is a
+[Rhai](https://rhai.rs/) script that lists the records the zone should
+have. dnsforge reads the zone from its DNS server with a zone transfer
+(AXFR), shows what differs, and applies the difference as one dynamic
+update (RFC 2136), signed with a TSIG key.
 
-## Features
+- **Zones as scripts**, with variables, loops, conditions, functions,
+  modules and the environment, for records that repeat or differ between
+  environments.
+- **Compared with the server.** The zone on the server is the state: there
+  is no state file to keep in step.
+- **One update for each zone**, which the server applies whole or not at
+  all.
+- **A preview first.** dnsforge shows the changes and asks before it
+  applies them, only shows them with `--dry-run`, or applies them without
+  asking with `--no-confirm`, for cron and CI.
+- **Split views**, each with a TSIG key of its own, sharing records through
+  functions.
+- **Records that something else manages**, such as ACME challenges, kept
+  with `keep()` rules.
+- **Encrypted keys.** TSIG keys can be stored encrypted with argon2id and
+  AES-256-GCM, and keys that share a password ask for it once in a run.
 
-- **Declarative zone definitions** in Rhai scripts with loops, conditionals, environment variables
-- **Automatic diffing** against live zone state via AXFR zone transfer
-- **Atomic updates** via RFC 2136 with TSIG authentication
-- **Split-horizon DNS** support (multiple views per zone with different TSIG keys)
-- **Externally managed records** preserved with `keep()` rules
-- **Interactive confirmation** by default, with `--dry-run` and `--no-confirm` modes
-- **Encrypted key storage** with argon2id + AES-256-GCM, password caching across keys
-- **Cross-platform** (Linux, macOS, Windows)
+## What it needs
 
-## Installation
+- Linux on x86_64 or aarch64, or macOS.
+- A DNS server that allows zone transfers and dynamic updates signed with
+  a TSIG key, such as BIND 9 ([The DNS server](doc/server.md)).
+- The TSIG key, in the format of BIND's key files.
 
-### From source
+## Installing
+
+On Debian and Ubuntu, with the number of the
+[latest release](https://github.com/rkivalin/dnsforge/releases/latest) in
+place of `<version>`:
 
 ```sh
-cargo install --path .
+curl -fLO https://github.com/rkivalin/dnsforge/releases/download/v<version>/dnsforge_<version>-1_amd64.deb
+sudo apt install ./dnsforge_<version>-1_amd64.deb
 ```
 
-A build from source reports the version in `Cargo.toml`, unless `DNSFORGE_VERSION` in the environment of the build names another.
-
-### Arch Linux
-
-```sh
-makepkg -si
-```
-
-### macOS (Homebrew)
+On macOS:
 
 ```sh
 brew install rkivalin/tap/dnsforge
 ```
 
-### Debian/Ubuntu
+[Installing dnsforge](doc/install.md) has the packages for aarch64 and
+Arch Linux, the archive of the binary, checking the signature of a
+release, and building from source.
 
-```sh
-dpkg -i dnsforge_<version>-1_<arch>.deb
-```
+## Trying it
 
-## Quick start
-
-### 1. Import a TSIG key
-
-```sh
-dnsforge key add /path/to/tsig-key.conf
-```
-
-The key file should be in BIND format:
-
-```
-key "my-key" {
-    algorithm hmac-sha256;
-    secret "base64secret==";
-};
-```
-
-You'll be prompted for an encryption password. Press Enter to skip encryption.
-
-### 2. Create a zone definition
-
-Create `example.com.rhai`:
+A zone file, `example.com.rhai`, describes the whole zone: dnsforge deletes
+the records that it leaves out.
 
 ```rhai
-server("ns.example.com");
-zone("example.com", "my-key");
+server("ns1.example.com");
+zone("example.com", "example-key");
 
-ttl(86400);
-soa("ns1.example.com.", "hostmaster.example.com.", #{
-    refresh: 43200,
-    retry: 7200,
-    expire: 1209600,
-    minimum: 3600,
-});
 ns("ns1.example.com.");
 ns("ns2.example.com.");
+a("ns1", "192.0.2.53");
+a("ns2", "198.51.100.53");
 
-ttl(3600);
-a("@", "203.0.113.1");
-aaaa("@", "2001:db8::1");
-mx("@", 10, "mail.example.com.");
-txt("@", "v=spf1 mx ~all");
-
+a("@", "192.0.2.10");
+aaaa("@", "2001:db8::10");
 cname("www", "example.com.");
-```
-
-### 3. Preview and apply
-
-```sh
-# Show what would change
-dnsforge apply --dry-run example.com.rhai
-
-# Apply interactively (prompts for confirmation)
-dnsforge apply example.com.rhai
-
-# Apply without confirmation (for cron/CI)
-dnsforge apply --no-confirm example.com.rhai
-```
-
-## Usage
-
-```
-dnsforge <COMMAND>
-
-Commands:
-  apply    Synchronize DNS zones
-  check    Validate zone files without connecting
-  key      Manage TSIG keys
-
-Apply options:
-  -n, --dry-run      Show changes without applying
-  --no-confirm       Apply without confirmation prompt
-  --zone <NAME>      Only sync named zone(s) (repeatable)
-
-Global options:
-  -v, --verbose      Increase verbosity (-v, -vv, -vvv)
-  --color <WHEN>     auto, always, never [default: auto]
-
-Key management:
-  dnsforge key add [FILE] [--name NAME]   Import TSIG key
-  dnsforge key list                       List stored keys
-  dnsforge key remove <NAME>              Remove a key
-```
-
-## Zone definition reference
-
-Zone files are [Rhai](https://rhai.rs/) scripts with built-in DNS functions.
-
-### Setup
-
-```rhai
-server("ns.example.com");               // DNS server address
-zone("example.com", "key-name");         // Zone with TSIG key reference
-zone("example.com", "key-name", "view"); // Zone with view (split-horizon)
-ttl(3600);                               // Set default TTL
-```
-
-### Record types
-
-```rhai
-soa("ns1.example.com.", "admin.example.com.", #{
-    refresh: 43200, retry: 7200, expire: 1209600, minimum: 3600,
-});
-
-a("name", "192.0.2.1");
-aaaa("name", "2001:db8::1");
-cname("name", "target.example.com.");
-mx("name", 10, "mail.example.com.");
-ns("ns1.example.com.");                  // NS for zone apex
-ns("sub", "ns1.example.com.");           // NS for subdomain
-txt("name", "single string value");
-txt("name", "string1", "string2");       // Multi-string TXT (up to 4)
-srv("_sip._tcp", 10, 60, 5060, "sip.example.com.");
-caa("name", "issue", "letsencrypt.org");
-openpgpkey("c93f1e40...d6._openpgpkey", "mDMEY..."); // RFC 7929, base64 key
-```
-
-### Externally managed records
-
-Records marked with `keep()` will not be deleted even if they're not in the zone definition:
-
-```rhai
+mx("@", 10, "mail.example.com.");
+a("mail", "192.0.2.25");
+txt("@", "v=spf1 mx -all");
 keep("_acme-challenge", "TXT");
-keep("_25._tcp.mail", "TLSA");
 ```
 
-### SOA handling
-
-The SOA serial is managed automatically: dnsforge preserves the current serial from the server and only updates SOA if other fields (mname, rname, refresh, retry, expire, minimum, TTL) change.
-
-### Scripting features
-
-```rhai
-// Loops
-for alias in ["www", "api", "cdn"] {
-    cname(alias, "lb.example.com.");
-}
-
-// Variables and maps
-let servers = [
-    #{ name: "web1", ip: "203.0.113.1" },
-    #{ name: "web2", ip: "203.0.113.2" },
-];
-for s in servers {
-    a(s.name, s.ip);
-}
-
-// Environment variables
-if env("STAGING_IP") != () {
-    a("staging", env("STAGING_IP"));
-}
-let ttl_val = env("DNS_TTL", "3600");  // With default
-
-// Functions for shared records
-fn mail_records() {
-    mx("@", 10, "mail1.example.com.");
-    mx("@", 10, "mail2.example.com.");
-    txt("@", "v=spf1 mx ~all");
-}
-
-// Split-horizon with shared logic
-zone("example.com", "internal-key", "internal");
-mail_records();
-a("@", "192.0.2.1");
-
-zone("example.com", "external-key", "external");
-mail_records();
-a("@", "203.0.113.1");
-```
-
-## Key management
-
-TSIG keys are stored in `$XDG_DATA_HOME/dnsforge/keys.txt` (typically `~/.local/share/dnsforge/keys.txt`).
+With the zone's TSIG key in dnsforge's keystore,
+`dnsforge key add example-key.key`, three commands check the file, show
+what would change, and change it after asking:
 
 ```sh
-# Import from BIND key file
-dnsforge key add keyfile.conf
-
-# Import with a custom reference name
-dnsforge key add keyfile.conf --name my-alias
-
-# Import from stdin
-cat keyfile.conf | dnsforge key add
-
-# List keys
-dnsforge key list
-
-# Remove a key
-dnsforge key remove my-key
+dnsforge check example.com.rhai
+dnsforge apply --dry-run example.com.rhai
+dnsforge apply example.com.rhai
 ```
 
-When importing, you're prompted for an encryption password. If multiple encrypted keys share the same password, you only need to enter it once per session.
+## Documentation
+
+The [doc](doc/README.md) folder has the documentation, which
+https://kivalin.dev/dnsforge/docs/ shows too:
+
+- [Installing dnsforge](doc/install.md)
+- [The DNS server](doc/server.md), with BIND 9 as the example
+- [TSIG keys](doc/keys.md)
+- [Writing zones](doc/zones.md), with every function
+- [Running dnsforge](doc/running.md)
+- [Troubleshooting](doc/troubleshooting.md)
+- [Upgrading](doc/upgrading.md)
+
+## Development
+
+```sh
+cargo build
+cargo test
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+```
+
+CI runs the format check, clippy and the tests on Linux, builds the
+packages of a release, and runs the tests on macOS too.
+[examples/example.rhai](examples/example.rhai) is a zone file that uses
+most of the functions.
 
 ## License
 
