@@ -35,7 +35,9 @@ COPY Cargo.toml Cargo.lock ./
 COPY src src
 COPY examples examples
 COPY doc doc
-RUN --mount=type=cache,target=/usr/local/cargo/registry,id=dnsforge-cargo-registry \
+# The platforms build at the same time, and cargo's lock on its registry is
+# outside of what BuildKit mounts, so each has a registry cache of its own.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,id=dnsforge-cargo-registry-$TARGETARCH \
     --mount=type=cache,target=/src/target,id=dnsforge-target-$TARGETARCH <<EOF
 set -eu
 target=$( cat /target )
