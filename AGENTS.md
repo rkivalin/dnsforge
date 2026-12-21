@@ -28,7 +28,8 @@ and changes with it, as [The reference](#the-reference) says.
   sets up the log of `-v` on the standard error, and runs `apply`, `check`
   or a `key` command. A dry run that finds changes exits with 1 here.
   `VERSION` is the version that `--version` prints. There is no library
-  crate and no `tests/`: the tests are unit tests in the modules.
+  crate: the tests are unit tests in the modules, and `tests/exit_codes.rs`,
+  which runs the built binary.
 - `sync.rs` is `apply` and `check`. `apply` runs the zone files, keeps the
   zones that `--zone` selects, loads each TSIG key once, trying the
   passwords already given in the run first, reads each zone with
@@ -83,12 +84,13 @@ and changes with it, as [The reference](#the-reference) says.
   cross-compiled on the build machine, its archive, and the `.deb` and
   Arch packages that `release/nfpm.yaml` describes, which depend on the
   newest glibc whose symbols the binary uses. It fails when the binary
-  loads a library that the packages don't depend on. It runs the tests
-  again, with `--release`, when it builds for the platform that it runs
-  on, and copies `doc/` and `examples/` into the build stage for them, as
-  the tests of the reference read both. `.dockerignore` lets only what the
-  build needs into its context. `release/publish.sh` builds a release with
-  it and publishes it, for the platforms of `release/publish.conf`, and
+  loads a library that the packages don't depend on. It runs the unit
+  tests again, with `--release`, when it builds for the platform that it
+  runs on, and copies `doc/` and `examples/` into the build stage for them,
+  as the tests of the reference read both. It doesn't run
+  `tests/exit_codes.rs`. `.dockerignore` lets only what the build needs
+  into its context. `release/publish.sh` builds a release with it and
+  publishes it, for the platforms of `release/publish.conf`, and
   `release/homebrew.rb` and `release/homebrew.sh` are the Homebrew formula
   and the script that points it at a release, as [Releases](#releases)
   says.
@@ -129,19 +131,29 @@ cargo test --locked
 - A build needs a stable Rust with the edition 2024, and a C compiler for
   ring, which hickory-dns computes the TSIG signatures with. On Linux, the
   binary links no library but glibc's and libgcc's.
-- The tests need no network, no DNS server and no terminal, but they need
-  the whole checkout: the tests of the reference read `doc/` and
-  `examples/`. They cover the comparison of records (`diff.rs`), the
-  collection of a zone transfer from its messages (`dns/axfr.rs`, without
-  a server), the names and the TXT data of records (`dns/record.rs`), the
-  encryption of the keystore, with a blob that older crates encrypted and
-  that a keystore on disk may still hold (`keystore.rs`), `import` from
-  the folder of a zone file, which writes files in the temporary
-  directory (`script/mod.rs`), `--version`, and the reference.
-- No test sends a transfer or an update, signs with TSIG, reads or writes
-  a keystore file or a BIND key file, asks for a password, runs `apply`
-  or a `key` command, or checks what a function of a script adds: a change
-  to those is tried against the DNS server of
+- The tests need no network but the loopback interface, no DNS server and
+  no terminal, but they need the whole checkout: the tests of the reference
+  read `doc/` and `examples/`. They cover the comparison of records
+  (`diff.rs`), the collection of a zone transfer from its messages
+  (`dns/axfr.rs`, without a server), the names and the TXT data of records
+  (`dns/record.rs`), the encryption of the keystore, with a blob that older
+  crates encrypted and that a keystore on disk may still hold
+  (`keystore.rs`), `import` from the folder of a zone file, which writes
+  files in the temporary directory (`script/mod.rs`), `--version`, and the
+  reference.
+- `tests/exit_codes.rs` runs the binary and checks each exit code of
+  "Exit codes" in `doc/running.md`, with what goes to the standard output
+  and the standard error: `check`, `apply` with and without `--dry-run`,
+  `key list`, `key remove`, `--help`, `--version` and wrong command lines.
+  Each run has an empty environment but for `HOME` and `XDG_DATA_HOME` in a
+  temporary directory, which holds its keystore, so the user's own is never
+  read. The server of these tests is a thread that listens on `127.0.0.1`
+  and answers signed requests: a transfer with a zone of one address, and
+  an update by accepting it, without a look at its changes.
+- No test runs dnsforge against a real server, checks what an update sends,
+  has the server refuse one, reads a BIND key file, runs `key add`, asks
+  for a password, or checks what a function of a script adds: a change to
+  those is tried against the DNS server of
   [Trying it locally](#trying-it-locally).
 
 ### The reference

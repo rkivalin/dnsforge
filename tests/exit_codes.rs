@@ -1,0 +1,358 @@
+//! Runs the built binary and checks each exit code that `doc/running.md`
+//! gives, with what goes to the standard output and the standard error.
+
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::{env, fs, process, thread};
+
+use hickory_proto::dnssec::rdata::tsig::{TSIG, TsigAlgorithm, make_tsig_record};
+use hickory_proto::dnssec::tsig::TSigner;
+use hickory_proto::op::{Message, MessageType};
+use hickory_proto::rr::rdata::{A, SOA};
+use hickory_proto::rr::{Name, RData, Record, RecordType};
+use hickory_proto::serialize::binary::BinEncoder;
+
+const SECRET: &[u8] = b"an example secret of 32 bytes ..";
+const SECRET_BASE64: &str = "YW4gZXhhbXBsZSBzZWNyZXQgb2YgMzIgYnl0ZXMgLi4=";
+
+/// What a run of dnsforge printed.
+struct Output {
+    stdout: String,
+    stderr: String,
+}
+
+/// A temporary directory that holds the files of a test and all that
+/// dnsforge derives from its environment, the keystore included.
+struct Sandbox {
+    root: PathBuf,
+}
+
+impl Sandbox {
+    /// Creates the directory of the test of that name, without a keystore.
+    fn new(test: &str) -> Self {
+        let root = env::temp_dir().join(format!("dnsforge-exit-{test}-{}", process::id()));
+        fs::create_dir_all(&root).unwrap();
+        Self { root }
+    }
+
+    fn keystore(&self) -> PathBuf {
+        let data = if cfg!(target_os = "macos") {
+            "home/Library/Application Support"
+        } else {
+            "data"
+        };
+        self.root.join(data).join("dnsforge/keys.txt")
+    }
+
+    /// Writes a keystore with the key `example-key`, without a password.
+    fn add_key(&self) {
+        let path = self.keystore();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let line = format!("example-key:example-key:hmac-sha256:plain:{SECRET_BASE64}\n");
+        fs::write(path, line).unwrap();
+    }
+
+    /// Writes `example.com.rhai`, whose zone on `server` has one record.
+    fn add_zone(&self, server: SocketAddr, address: &str) {
+        let script = format!(
+            r#"server("{server}"); zone("example.com", "example-key"); a("@", "{address}");"#
+        );
+        fs::write(self.root.join("example.com.rhai"), script).unwrap();
+    }
+
+    /// Runs dnsforge in the directory, with `input` on its standard input,
+    /// and fails unless it exits with `code`.
+    #[track_caller]
+    fn run(&self, code: i32, args: &[&str], input: &str) -> Output {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dnsforge"))
+            .args(args)
+            .current_dir(&self.root)
+            .env_clear()
+            .env("HOME", self.root.join("home"))
+            .env("XDG_DATA_HOME", self.root.join("data"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // A run that doesn't read its input may have closed it already.
+        let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+        let output = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            output.status.code() == Some(code),
+            "`dnsforge {}` should exit with {code}, but ended with {}. Scripts read the exit \
+             codes: to change one on purpose, change \"Exit codes\" in doc/running.md and this \
+             test with it.\nstandard output:\n{stdout}\nstandard error:\n{stderr}",
+            args.join(" "),
+            output.status,
+        );
+        Output { stdout, stderr }
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.root).ok();
+    }
+}
+
+/// Starts a DNS server on the loopback interface, which runs until the tests
+/// end. It accepts any update and changes nothing, and its zone
+/// `example.com` has the address 192.0.2.10.
+fn start_server() -> SocketAddr {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            answer(stream.unwrap()).unwrap();
+        }
+    });
+    address
+}
+
+/// Answers one request, signed with `example-key`.
+fn answer(mut stream: TcpStream) -> io::Result<()> {
+    let mut length = [0; 2];
+    stream.read_exact(&mut length)?;
+    let mut bytes = vec![0; u16::from_be_bytes(length).into()];
+    stream.read_exact(&mut bytes)?;
+
+    let key = Name::from_ascii("example-key.").unwrap();
+    let algorithm = TsigAlgorithm::HmacSha256;
+    let signer = TSigner::new(SECRET.to_vec(), algorithm.clone(), key.clone(), 300).unwrap();
+    let (request_mac, _, time) = signer.verify_message_byte(None, &bytes, true).unwrap();
+
+    let request = Message::from_vec(&bytes).unwrap();
+    let mut response = Message::new();
+    response
+        .set_id(request.id())
+        .set_message_type(MessageType::Response)
+        .set_op_code(request.op_code())
+        .add_queries(request.queries().to_vec());
+    if request.queries()[0].query_type() == RecordType::AXFR {
+        let zone = Name::from_ascii("example.com.").unwrap();
+        let ns = Name::from_ascii("ns1.example.com.").unwrap();
+        let mailbox = Name::from_ascii("hostmaster.example.com.").unwrap();
+        let soa = RData::SOA(SOA::new(ns, mailbox, 1, 3600, 600, 86400, 300));
+        let a = RData::A(A::new(192, 0, 2, 10));
+        for data in [soa.clone(), a, soa] {
+            response.add_answer(Record::from_rdata(zone.clone(), 3600, data));
+        }
+    }
+
+    // RFC 8945, section 4.3: the MAC of the request with its length, the
+    // response, and the variables of the TSIG record.
+    let tsig = TSIG::new(
+        algorithm,
+        time,
+        300,
+        Vec::new(),
+        request.id(),
+        0,
+        Vec::new(),
+    );
+    let mut signed = u16::try_from(request_mac.len())
+        .unwrap()
+        .to_be_bytes()
+        .to_vec();
+    signed.extend(request_mac);
+    signed.extend(response.to_vec().unwrap());
+    let mut variables = Vec::new();
+    tsig.emit_tsig_for_mac(&mut BinEncoder::new(&mut variables), &key)
+        .unwrap();
+    signed.extend(variables);
+    let mac = signer.sign(&signed).unwrap();
+    response.add_tsig(make_tsig_record(key, tsig.set_mac(mac)));
+
+    let bytes = response.to_vec().unwrap();
+    stream.write_all(&u16::try_from(bytes.len()).unwrap().to_be_bytes())?;
+    stream.write_all(&bytes)
+}
+
+#[test]
+fn check_of_a_right_file_exits_with_0() {
+    let sandbox = Sandbox::new("check-right");
+    sandbox.add_zone(SocketAddr::from(([192, 0, 2, 53], 53)), "192.0.2.10");
+    let output = sandbox.run(0, &["check", "example.com.rhai"], "");
+    assert_eq!(output.stdout, "");
+    assert!(
+        output.stderr.starts_with("example.com.rhai: 1 zone\n"),
+        "{}",
+        output.stderr
+    );
+}
+
+#[test]
+fn check_of_a_wrong_file_exits_with_1() {
+    let sandbox = Sandbox::new("check-wrong");
+    sandbox.add_zone(SocketAddr::from(([192, 0, 2, 53], 53)), "not an address");
+    let output = sandbox.run(1, &["check", "example.com.rhai"], "");
+    assert_eq!(output.stdout, "");
+    assert!(
+        output
+            .stderr
+            .starts_with("Error: script error in example.com.rhai: "),
+        "{}",
+        output.stderr
+    );
+}
+
+#[test]
+fn dry_run_that_finds_changes_exits_with_1() {
+    let sandbox = Sandbox::new("dry-run-changes");
+    sandbox.add_key();
+    sandbox.add_zone(start_server(), "192.0.2.11");
+    let output = sandbox.run(1, &["apply", "--dry-run", "example.com.rhai"], "");
+    assert!(
+        output
+            .stdout
+            .ends_with("\n2 changes (1 addition, 1 deletion)\n"),
+        "{}",
+        output.stdout
+    );
+    assert_eq!(output.stderr, "");
+}
+
+#[test]
+fn dry_run_that_finds_no_changes_exits_with_0() {
+    let sandbox = Sandbox::new("dry-run-no-changes");
+    sandbox.add_key();
+    sandbox.add_zone(start_server(), "192.0.2.10");
+    let output = sandbox.run(0, &["apply", "--dry-run", "example.com.rhai"], "");
+    assert_eq!(output.stdout, "No changes.\n");
+    assert_eq!(output.stderr, "");
+}
+
+#[test]
+fn dry_run_that_cannot_connect_exits_with_1_and_prints_no_count() {
+    // The port of the connecting end stays taken while the connection is
+    // open, and nothing listens on it.
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let connection = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let sandbox = Sandbox::new("dry-run-refused");
+    sandbox.add_key();
+    sandbox.add_zone(connection.local_addr().unwrap(), "192.0.2.10");
+    let output = sandbox.run(1, &["apply", "--dry-run", "example.com.rhai"], "");
+    assert_eq!(output.stdout, "");
+    assert!(
+        output.stderr.starts_with("Error: DNS error: "),
+        "{}",
+        output.stderr
+    );
+}
+
+#[test]
+fn dry_run_without_its_key_exits_with_1_and_names_the_keystore() {
+    let sandbox = Sandbox::new("dry-run-no-key");
+    sandbox.add_zone(SocketAddr::from(([127, 0, 0, 1], 0)), "192.0.2.10");
+    let output = sandbox.run(1, &["apply", "--dry-run", "example.com.rhai"], "");
+    assert_eq!(output.stdout, "");
+    assert_eq!(
+        output.stderr,
+        format!(
+            "Error: key example-key not found in {}\n",
+            sandbox.keystore().display()
+        )
+    );
+}
+
+#[test]
+fn apply_exits_with_0_when_it_applies_and_when_it_is_answered_no() {
+    let sandbox = Sandbox::new("apply");
+    sandbox.add_key();
+    sandbox.add_zone(start_server(), "192.0.2.11");
+    let question = "\nApply changes? [y/N] ";
+    for (args, input, stderr) in [
+        (
+            &["apply", "example.com.rhai"][..],
+            "n\n",
+            format!("{question}Aborted.\n"),
+        ),
+        (
+            &["apply", "example.com.rhai"],
+            "",
+            format!("{question}Aborted.\n"),
+        ),
+        (
+            &["apply", "example.com.rhai"],
+            "y\n",
+            format!("{question}Done.\n"),
+        ),
+        (
+            &["apply", "--no-confirm", "example.com.rhai"],
+            "",
+            "Done.\n".to_string(),
+        ),
+    ] {
+        let output = sandbox.run(0, args, input);
+        assert!(
+            output
+                .stdout
+                .ends_with("\n2 changes (1 addition, 1 deletion)\n"),
+            "{}",
+            output.stdout
+        );
+        assert_eq!(output.stderr, stderr, "{args:?} answered {input:?}");
+    }
+}
+
+#[test]
+fn apply_that_finds_no_changes_exits_with_0() {
+    let sandbox = Sandbox::new("apply-no-changes");
+    sandbox.add_key();
+    sandbox.add_zone(start_server(), "192.0.2.10");
+    let output = sandbox.run(0, &["apply", "example.com.rhai"], "");
+    assert_eq!(output.stdout, "No changes.\n");
+    assert_eq!(output.stderr, "");
+}
+
+#[test]
+fn key_commands_exit_with_0_and_with_1_for_a_key_that_is_not_there() {
+    let sandbox = Sandbox::new("key");
+    sandbox.add_key();
+    let output = sandbox.run(0, &["key", "list"], "");
+    assert_eq!(output.stdout, "example-key (hmac-sha256)\n");
+    assert_eq!(output.stderr, "");
+
+    let output = sandbox.run(0, &["key", "remove", "example-key"], "");
+    assert_eq!(output.stdout, "");
+    assert_eq!(output.stderr, "Removed key 'example-key'\n");
+
+    let output = sandbox.run(1, &["key", "remove", "example-key"], "");
+    assert_eq!(output.stdout, "");
+    assert!(output.stderr.starts_with("Error: "), "{}", output.stderr);
+}
+
+#[test]
+fn help_and_version_exit_with_0() {
+    let sandbox = Sandbox::new("help");
+    for args in [
+        &["--help"][..],
+        &["apply", "--help"],
+        &["help"],
+        &["--version"],
+    ] {
+        let output = sandbox.run(0, args, "");
+        assert!(output.stdout.contains("dnsforge"), "{args:?}");
+        assert_eq!(output.stderr, "", "{args:?}");
+    }
+}
+
+#[test]
+fn wrong_command_line_exits_with_2() {
+    let sandbox = Sandbox::new("usage");
+    for args in [
+        &["check", "--no-such-option", "example.com.rhai"][..],
+        &["no-such-command"],
+        &["apply", "--dry-run"],
+        &[],
+    ] {
+        let output = sandbox.run(2, args, "");
+        assert_eq!(output.stdout, "", "{args:?}");
+        assert!(output.stderr.contains("Usage: dnsforge"), "{args:?}");
+    }
+}

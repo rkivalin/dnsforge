@@ -120,7 +120,7 @@ off, and those of the changes too, though not the bold of the names.
 
 | Code | When                                                                                     |
 | ---- | ---------------------------------------------------------------------------------------- |
-| 0    | `check` found nothing wrong, a dry run found nothing to change, `apply` applied the changes, found none or was answered no, or a `key` command succeeded |
+| 0    | `check` found nothing wrong, a dry run found nothing to change, `apply` applied the changes, found none or was answered no, a `key` command succeeded, or `--help` or `--version` was given |
 | 1    | an error, or a dry run that found changes                                                |
 | 2    | the command line was wrong, as with an option that doesn't exist                         |
 
