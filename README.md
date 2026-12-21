@@ -111,6 +111,13 @@ packages of a release, and runs the tests on macOS too.
 [examples/example.rhai](examples/example.rhai) is a zone file that uses
 most of the functions.
 
+[AGENTS.md](AGENTS.md) describes the code and how to build, try and test it.
+
+## Security
+
+Report a vulnerability in private, as [SECURITY.md](SECURITY.md) says. Only
+the newest release gets fixes.
+
 ## License
 
 MIT
