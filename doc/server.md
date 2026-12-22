@@ -38,8 +38,9 @@ The file goes into the server's configuration as it is, and into
 dnsforge's keystore with `dnsforge key add example-key.key`
 ([TSIG keys](keys.md)). The name in the file is the one that dnsforge
 sends with each request, and the one by which the server finds the key.
-Keep the file where only its owner can read it: its secret is all that a
-client needs to change the zone.
+Upper and lower case make no difference in it: dnsforge sends it in lower
+case. Keep the file where only its owner can read it: its secret is all
+that a client needs to change the zone.
 
 ## BIND 9
 

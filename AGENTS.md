@@ -138,18 +138,18 @@ cargo test --locked
   no terminal, but they need the whole checkout: the tests of the reference
   read `doc/` and `examples/`. They cover the comparison of records
   (`diff.rs`), the collection of a zone transfer from its messages
-  (`dns/axfr.rs`, without a server), the names and the TXT data of records
+  (`dns/axfr.rs`, without a server), the name of the key in a signature
+  (`dns/tsig.rs`), the names and the TXT data of records
   (`dns/record.rs`), the names in the data of the records that the
   functions of a script add, the range of each number that they take, the
   timers of `soa()`, the types that `keep()` takes and a `ttl()` before the
-  first `zone()`
-  (`script/builtins.rs`), the encryption of the keystore, with a blob that
+  first `zone()` (`script/builtins.rs`), the encryption of the keystore, with a blob that
   older crates encrypted and that a keystore on disk may still hold, the
   mode of its temporary file, the lines of it that can't be read, and the
   forms of BIND's key files (`keystore.rs`), `import` from the folder of
   the file that it is in and in a block, and the limit of a chain of them,
-  which write files in the temporary directory (`script/mod.rs`), `--version`, and the
-  reference.
+  which write files in the temporary directory (`script/mod.rs`),
+  `--version`, and the reference.
 - `tests/exit_codes.rs` runs the binary and checks each exit code of
   "Exit codes" in `doc/running.md`, with what goes to the standard output
   and the standard error: `check`, `apply` with and without `--dry-run`,
