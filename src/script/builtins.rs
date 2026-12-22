@@ -116,12 +116,22 @@ fn parse_name(s: &str) -> std::result::Result<Name, Box<EvalAltResult>> {
     Ok(name)
 }
 
-/// Parses the domain of a CAA issuer, whose value has no final dot (RFC 8659,
-/// section 4.2).
-fn parse_issuer(s: &str) -> std::result::Result<Name, Box<EvalAltResult>> {
-    let mut issuer = parse_name(s)?;
-    issuer.set_fqdn(s == ".");
-    Ok(issuer)
+/// Parses the issuer of a CAA record: a domain, whose value has no final dot,
+/// or `;` for none (RFC 8659, section 4.2).
+fn parse_issuer(s: &str) -> std::result::Result<Option<Name>, Box<EvalAltResult>> {
+    match s {
+        ";" => Ok(None),
+        "" | "." => Err(format!(
+            "invalid CAA value '{s}'; use the domain of a certificate authority, or ';' to \
+             allow none"
+        )
+        .into()),
+        _ => {
+            let mut issuer = parse_name(s)?;
+            issuer.set_fqdn(false);
+            Ok(Some(issuer))
+        }
+    }
 }
 
 /// A function that a zone script may call, with what the reference of
@@ -403,7 +413,8 @@ pub const FUNCTIONS: &[Function] = &[
         signatures: &["caa(name, tag, value)"],
         description: "Adds a CAA record of `name` that lets the certificate authority of the \
                       domain `value` issue its certificates, with the tag `issue`, or its \
-                      wildcard certificates, with `issuewild`.",
+                      wildcard certificates, with `issuewild`. The `value` `\";\"` lets no \
+                      certificate authority issue them.",
         returns: None,
         register: |f| {
             let st = f.state();
@@ -412,10 +423,9 @@ pub const FUNCTIONS: &[Function] = &[
                       tag: &str,
                       value: &str|
                       -> std::result::Result<(), Box<EvalAltResult>> {
-                    let issuer = parse_issuer(value)?;
-                    let caa = match tag {
-                        "issue" => CAA::new_issue(false, Some(issuer), vec![]),
-                        "issuewild" => CAA::new_issuewild(false, Some(issuer), vec![]),
+                    let new = match tag {
+                        "issue" => CAA::new_issue,
+                        "issuewild" => CAA::new_issuewild,
                         _ => {
                             return Err(format!(
                                 "unsupported CAA tag '{tag}'; use 'issue' or 'issuewild'"
@@ -423,6 +433,7 @@ pub const FUNCTIONS: &[Function] = &[
                             .into());
                         }
                     };
+                    let caa = new(false, parse_issuer(value)?, vec![]);
                     st.borrow_mut()
                         .add_record(name, RecordType::CAA, RData::CAA(caa))
                 },
@@ -740,9 +751,37 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn writes_a_caa_record_that_allows_no_issuer_as_the_server_has_it() {
+        for tag in ["issue", "issuewild"] {
+            let script = records(&format!(r#"caa("@", "{tag}", ";")"#));
+            let RData::CAA(caa) = &script[0].rdata else {
+                panic!("expected a CAA record: {script:?}");
+            };
+            assert_eq!(caa.raw_value(), b";");
+            let changes = compute_changes(&script, &[from_server(&script[0])], &[]);
+            assert!(changes.is_empty(), "{tag}: {changes:?}");
+        }
+    }
+
+    #[test]
+    fn refuses_an_empty_issuer_and_the_root_and_names_the_value_that_allows_none() {
+        for value in ["", "."] {
+            let error = parse_issuer(value).unwrap_err().to_string();
+            assert!(
+                error.contains(&format!("invalid CAA value '{value}'")) && error.contains("';'"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
     fn refuses_a_target_and_an_issuer_that_are_not_names() {
-        for parse in [parse_name, parse_issuer] {
-            let error = parse("ca..example.net").unwrap_err().to_string();
+        let name = "ca..example.net";
+        for error in [
+            parse_name(name).unwrap_err(),
+            parse_issuer(name).unwrap_err(),
+        ] {
+            let error = error.to_string();
             assert!(
                 error.contains("invalid DNS name 'ca..example.net'"),
                 "{error}"

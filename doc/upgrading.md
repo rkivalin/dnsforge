@@ -83,6 +83,11 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   record, and the update of its zone failed; the changes now show these
   names in their punycode form, and `apply` changes them as any other
   ([Names](zones.md#names)).
+- **`caa()` refuses an empty value and `"."`**, which 0.x sent to the
+  server as they are. Write `";"`, which 0.x refused, where no certificate
+  authority may issue: `caa("@", "issue", ";")`. The next `apply` replaces
+  the record on the server. `dnsforge check` fails at a value to change
+  ([Certificate authorities](zones.md#certificate-authorities)).
 - **`dnsforge --version` prints the version**, which 0.x had no option for.
 
 The keystore of 0.x needs no change, and a zone file only what the list

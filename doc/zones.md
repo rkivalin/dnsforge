@@ -211,6 +211,18 @@ without a dot at its end, as RFC 8659 has it, even when the script writes
 one. dnsforge writes no parameters after the domain, no flags, and no other
 tags, such as `iodef`.
 
+The value `";"` allows no certificate authority:
+
+```rhai
+caa("@", "issue", ";");
+```
+
+With `issue`, no authority may issue a certificate for the name, and with
+`issuewild`, none may issue a wildcard certificate. That holds while no
+other record of the name with the same tag names an authority, and an
+`issuewild` record decides over `issue` for wildcard certificates. dnsforge
+refuses an empty value and `"."`.
+
 ### OpenPGP keys
 
 ```rhai

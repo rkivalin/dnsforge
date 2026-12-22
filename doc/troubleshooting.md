@@ -30,6 +30,7 @@ with `script error in` and the name of the file.
 | `Runtime error: invalid DNS name '…': …` | A target, or a name of the SOA record or of a CAA record, isn't a DNS name, as with two dots in a row. |
 | `Runtime error: invalid DNS name '…': write a label that isn't ASCII in its punycode form, …` | A name has letters outside ASCII. Write the label as the DNS has it, which begins with `xn--` ([Names](zones.md#names)). |
 | `Runtime error: unsupported CAA tag '…'; use 'issue' or 'issuewild'` | dnsforge writes no other CAA tags ([Certificate authorities](zones.md#certificate-authorities)). |
+| `Runtime error: invalid CAA value '…'; use the domain of a certificate authority, or ';' to allow none` | The value of `caa()` is empty or `"."`. Write `";"` where no certificate authority may issue ([Certificate authorities](zones.md#certificate-authorities)). |
 | `Runtime error: invalid record type '…': record type string unknown: …` | `keep()` takes a type in upper case, such as `"TXT"`. |
 | `Runtime error: SOA parameter '…' must be an integer` | A timer of `soa()` is a string, such as `"1h"`, rather than a number of seconds. |
 | `Runtime error: invalid base64 OPENPGPKEY data: …` | The key of `openpgpkey()` isn't base64. |

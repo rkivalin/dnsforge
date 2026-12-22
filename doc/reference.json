@@ -255,7 +255,7 @@
         },
         {
           "cells": {
-            "description": "Adds a CAA record of `name` that lets the certificate authority of the domain `value` issue its certificates, with the tag `issue`, or its wildcard certificates, with `issuewild`.",
+            "description": "Adds a CAA record of `name` that lets the certificate authority of the domain `value` issue its certificates, with the tag `issue`, or its wildcard certificates, with `issuewild`. The `value` `\";\"` lets no certificate authority issue them.",
             "signatures": [
               "caa(name, tag, value)"
             ]
