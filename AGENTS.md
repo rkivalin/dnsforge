@@ -63,12 +63,12 @@ and changes with it, as [The reference](#the-reference) says.
   as a server whose views are chosen by the key needs: HMAC-SHA256, -SHA384
   or -SHA512, with 300 seconds of fudge. Each connection has a timeout of
   30 seconds.
-- `keystore.rs` reads and writes the keystore, `keys.txt` in the
-  `dnsforge` folder of `dirs::data_dir()`, a line for each key with five
-  fields separated by colons, through a temporary file with the mode
-  `0600`. It parses BIND's key files, encrypts a secret with AES-256-GCM
-  under a key that argon2id derives from a password, and asks for
-  passwords through rpassword, which opens the terminal itself: a
+- `keystore.rs` reads and writes the keystore, `keys.txt` in the `dnsforge`
+  folder of `dirs::data_dir()`, a line for each key with five fields
+  separated by colons, through a temporary file that has the mode `0600`
+  from the start. It parses BIND's key files, encrypts a secret with
+  AES-256-GCM under a key that argon2id derives from a password, and asks
+  for passwords through rpassword, which opens the terminal itself: a
   redirected standard input doesn't answer it.
 - `display.rs` prints the changes, in columns, and their count on the
   standard output, colored as `--color` says. `error.rs` has the kinds of
@@ -141,12 +141,12 @@ cargo test --locked
   (`dns/record.rs`), the names in the data of the records that the
   functions of a script add, the range of each number that they take, the
   types that `keep()` takes and a `ttl()` before the first `zone()`
-  (`script/builtins.rs`), the encryption of the
-  keystore, with a blob that older crates encrypted and that a keystore on
-  disk may still hold, and the lines of it that can't be read
-  (`keystore.rs`), `import` from the folder of the file
-  that it is in, which writes files in the temporary directory
-  (`script/mod.rs`), `--version`, and the reference.
+  (`script/builtins.rs`), the encryption of the keystore, with a blob that
+  older crates encrypted and that a keystore on disk may still hold, the
+  mode of its temporary file, and the lines of it that can't be read
+  (`keystore.rs`), `import` from the folder of the file that it is in,
+  which writes files in the temporary directory (`script/mod.rs`),
+  `--version`, and the reference.
 - `tests/exit_codes.rs` runs the binary and checks each exit code of
   "Exit codes" in `doc/running.md`, with what goes to the standard output
   and the standard error: `check`, `apply` with and without `--dry-run`,

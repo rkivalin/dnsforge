@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use aes_gcm::aead::{Aead, KeyInit};
@@ -353,6 +353,25 @@ fn create_folder(folder: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Create the file at `path`, empty and with the mode 0600 from the start, in
+/// place of one that an interrupted run left there with any mode.
+fn create_private(path: &Path) -> Result<fs::File> {
+    if let Err(e) = fs::remove_file(path)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        return Err(e.into());
+    }
+
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    Ok(options.open(path)?)
+}
+
 /// Write all lines to the keys file (atomically via rename).
 fn write_lines(lines: &[Line]) -> Result<()> {
     let path = keys_file_path()?;
@@ -367,14 +386,7 @@ fn write_lines(lines: &[Line]) -> Result<()> {
     }
 
     let tmp_path = path.with_extension("tmp");
-    fs::write(&tmp_path, &content)?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))?;
-    }
-
+    create_private(&tmp_path)?.write_all(content.as_bytes())?;
     fs::rename(&tmp_path, &path)?;
     Ok(())
 }
@@ -502,6 +514,38 @@ fn derive_key(password: &str, salt: &[u8]) -> Result<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn creates_the_temporary_file_for_its_owner_alone_from_the_start() {
+        use std::os::unix::fs::PermissionsExt;
+
+        unsafe extern "C" {
+            safe fn umask(mask: u32) -> u32;
+        }
+
+        let folder = std::env::temp_dir().join(format!("dnsforge-private-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("keys.tmp");
+        let create = || {
+            let before = umask(0);
+            let file = create_private(&path);
+            umask(before);
+            let mode = file.unwrap().metadata().unwrap().permissions().mode();
+            format!("{:o}", mode & 0o777)
+        };
+
+        let new = create();
+        fs::write(&path, "left by an interrupted run").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
+        let in_place_of_another = create();
+        let content = fs::read(&path).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+
+        assert_eq!(new, "600", "the mode of a new file");
+        assert_eq!(in_place_of_another, "600", "the mode after a leftover");
+        assert!(content.is_empty(), "the file kept what the leftover had");
+    }
 
     #[test]
     fn encrypt_decrypt_round_trip() {
