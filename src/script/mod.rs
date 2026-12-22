@@ -29,7 +29,7 @@ pub fn evaluate_file(path: &Path) -> Result<Vec<ZoneDefinition>> {
         // doesn't use, and with it the zones of the file.
         engine.set_optimization_level(OptimizationLevel::None);
         engine.set_max_expr_depths(64, 32);
-        engine.set_max_operations(100_000);
+        engine.set_max_operations(200_000);
         engine.set_max_string_size(1_000_000);
         engine.set_max_array_size(10_000);
         engine.set_max_map_size(1_000);
@@ -420,7 +420,7 @@ if t { keep("_acme-challenge", "TXT"); }
 
     #[test]
     fn counts_the_operations_of_imports_towards_the_limit_of_the_script() {
-        let half = "let i = 0; while i < 9000 { i += 1; }";
+        let half = "let i = 0; while i < 18000 { i += 1; }";
         let tree = Tree::new(
             "operations",
             &[
@@ -436,5 +436,26 @@ if t { keep("_acme-challenge", "TXT"); }
         assert_eq!(tree.domains("half.rhai"), ["example.com"]);
         let error = tree.error("all.rhai");
         assert!(error.contains("Too many operations"), "{error}");
+    }
+
+    #[test]
+    fn takes_25_000_records_written_out() {
+        let mut script = String::from(r#"server("ns1.example.com"); zone("example.com", "k");"#);
+        for record in 0..25_000 {
+            script.push_str(&format!("\na(\"h{record}\", \"192.0.2.10\");"));
+        }
+        let tree = Tree::new("capacity", &[("zone.rhai", &script)]);
+        let zones = evaluate_file(&tree.0.join("zone.rhai")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(zones[0].records.len(), 25_000);
+    }
+
+    #[test]
+    fn stops_a_loop_that_never_ends_and_names_its_line() {
+        let tree = Tree::new("endless", &[("zone.rhai", "let i = 0;\nloop { i += 1; }")]);
+        let error = tree.error("zone.rhai");
+        assert!(
+            error.contains("Too many operations (line 2, position "),
+            "{error}"
+        );
     }
 }

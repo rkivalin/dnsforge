@@ -55,7 +55,7 @@ dnsforge adds the functions below, and runs the script from top to bottom:
 follows goes to the zone that the last `zone()` started. A script that
 starts no zone is an error.
 
-A script may run at most 100 000 operations, which a loop that never ends
+A script may run at most 200 000 operations, which a loop that never ends
 reaches, and its arrays may have up to 10 000 items, its maps 1000, and its
 strings 1 000 000 bytes. A chain of imports may have 32 files
 ([Modules](#modules)).

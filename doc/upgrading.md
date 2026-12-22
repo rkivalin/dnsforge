@@ -119,15 +119,10 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   out where its zones shouldn't be applied, and where records follow it,
   write them before it, as they go to the last zone that the file starts
   ([Modules](zones.md#modules)).
-- **A script reaches the limit of 100 000 operations earlier**, as dnsforge
-  runs every statement as it is written, where 0.x simplified the script
-  first. A file that writes out 20 000 records, one call each, reaches it,
-  where 0.x took nearly 25 000, and a calculation in a loop counts each time.
-  `dnsforge check` fails at such a file: split it into one for each zone,
-  and name them all on the command line rather than in an `import`, whose
-  operations count too. It also fails at a statement that is only a name
-  which the script doesn't define, such as `example;`, which 0.x skipped:
-  take it out.
+- **A statement that is only a name which the script doesn't define is an
+  error**, such as a stray `example;`. 0.x skipped it where another
+  statement followed. `dnsforge check` fails at such a statement with
+  `Variable not found: example`: take it out.
 - **A chain of imports has a limit of 32 files**, each of which imports the
   next. 0.x had none, and crashed at a chain that was long enough.
   `dnsforge check` fails at the first file past the limit: import it from a
