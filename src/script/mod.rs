@@ -13,6 +13,10 @@ use crate::error::{Error, Result};
 use builtins::{ScriptState, register_builtins};
 use imports::{ImportResolver, MissingFile};
 
+/// The greatest number of files in a chain that each import the next, the file
+/// that dnsforge was given included.
+const MAX_IMPORT_DEPTH: usize = 32;
+
 /// Evaluate a zone definition file and return the collected zone definitions.
 pub fn evaluate_file(path: &Path) -> Result<Vec<ZoneDefinition>> {
     let state = Rc::new(RefCell::new(ScriptState::default()));
@@ -244,6 +248,44 @@ fn domain() { read() }
             ],
         );
         assert_eq!(tree.domains("all.rhai"), ["example.com", "example.net"]);
+    }
+
+    /// Files that each import the next, `1.rhai` first and a zone last.
+    fn chain(test: &str, length: usize) -> Tree {
+        let files: Vec<(String, String)> = (1..=length)
+            .map(|file| {
+                let script = if file == length {
+                    r#"server("ns1.example.com"); zone("example.com", "example-key");"#.to_string()
+                } else {
+                    format!(r#"import "{}.rhai";"#, file + 1)
+                };
+                (format!("{file}.rhai"), script)
+            })
+            .collect();
+        let files: Vec<(&str, &str)> = files.iter().map(|(p, s)| (&**p, &**s)).collect();
+        Tree::new(test, &files)
+    }
+
+    #[test]
+    fn refuses_a_chain_of_imports_past_the_limit_and_names_the_file() {
+        let tree = chain("chain", 33);
+        assert_eq!(tree.domains("2.rhai"), ["example.com"]);
+        let error = tree.error("1.rhai");
+        let expected = format!(
+            "import chain too long: {} is file 33, and a chain may have 32",
+            tree.0.join("33.rhai").display()
+        );
+        assert!(error.contains(&expected), "{error}\nhasn't\n{expected}");
+    }
+
+    #[test]
+    fn takes_a_file_that_many_files_import_for_no_chain() {
+        let names: Vec<String> = (0..100).map(|file| format!("{file}.rhai")).collect();
+        let all: String = names.iter().map(|n| format!("import \"{n}\"; ")).collect();
+        let mut files = vec![("all.rhai", all.as_str()), ("common.rhai", COMMON)];
+        files.extend(names.iter().map(|name| (name.as_str(), ZONE)));
+        let tree = Tree::new("many", &files);
+        assert_eq!(tree.domains("all.rhai"), ["example.com"; 100]);
     }
 
     #[test]

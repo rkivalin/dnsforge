@@ -57,7 +57,8 @@ starts no zone is an error.
 
 A script may run at most 100 000 operations, which a loop that never ends
 reaches, and its arrays may have up to 10 000 items, its maps 1000, and its
-strings 1 000 000 bytes.
+strings 1 000 000 bytes. A chain of imports may have 32 files
+([Modules](#modules)).
 
 ## Names
 
@@ -468,6 +469,10 @@ import "../common.rhai" as common;
 A file that several others import runs once. A file can't import itself,
 nor can files import each other: dnsforge refuses such a cycle, and names
 its files.
+
+A chain of files, each of which imports the next, may have 32 files, the
+one that dnsforge was given included. How many files one file imports
+doesn't count towards that.
 
 The name of the file is written in full, with `.rhai`, which dnsforge puts
 in place of anything after the last dot: `import "example.com"` would look

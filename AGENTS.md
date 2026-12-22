@@ -40,14 +40,14 @@ and changes with it, as [The reference](#the-reference) says.
 - `script/mod.rs` runs a zone file in a Rhai engine with the limits that
   `doc/zones.md` gives, such as 100 000 operations. `script/imports.rs`
   resolves an `import` from the folder of the file that it is in, runs each
-  file once, refuses files that import each other, and names a file that
-  isn't there by the path that it looked for. `script/builtins.rs` has
-  `FUNCTIONS`, the table of the functions that a script may call besides
-  Rhai's own, each with its signatures, its description and the closure
-  that registers it: the engine gets what the table has and nothing else.
-  Its `ScriptState` collects the zones: `server()` sets the server of the
-  zones that follow, `zone()` starts one with a TTL of 3600, and each
-  record goes to the last zone.
+  file once, refuses files that import each other and a chain of more than
+  32 files, and names a file that isn't there by the path that it looked
+  for. `script/builtins.rs` has `FUNCTIONS`, the table of the functions
+  that a script may call besides Rhai's own, each with its signatures, its
+  description and the closure that registers it: the engine gets what the
+  table has and nothing else. Its `ScriptState` collects the zones:
+  `server()` sets the server of the zones that follow, `zone()` starts one
+  with a TTL of 3600, and each record goes to the last zone.
 - `dns/record.rs` has the record that dnsforge compares: its name in full,
   in lower case and ending with a dot, its TTL, its type and hickory's
   data, and the types that dnsforge leaves alone: those of DNSSEC, and
@@ -145,8 +145,9 @@ cargo test --locked
   older crates encrypted and that a keystore on disk may still hold, the
   mode of its temporary file, the lines of it that can't be read, and the
   forms of BIND's key files (`keystore.rs`), `import` from the folder of
-  the file that it is in, which writes files in the temporary directory
-  (`script/mod.rs`), `--version`, and the reference.
+  the file that it is in, and the limit of a chain of them, which write
+  files in the temporary directory (`script/mod.rs`), `--version`, and the
+  reference.
 - `tests/exit_codes.rs` runs the binary and checks each exit code of
   "Exit codes" in `doc/running.md`, with what goes to the standard output
   and the standard error: `check`, `apply` with and without `--dry-run`,

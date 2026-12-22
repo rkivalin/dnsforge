@@ -312,6 +312,24 @@ fn check_of_files_that_import_each_other_exits_with_1_and_names_them() {
 }
 
 #[test]
+fn check_of_a_long_chain_of_imports_exits_with_1_and_names_the_limit() {
+    let sandbox = Sandbox::new("check-chain");
+    for file in 1..=1000 {
+        let script = format!(r#"import "{}.rhai";"#, file + 1);
+        fs::write(sandbox.root.join(format!("{file}.rhai")), script).unwrap();
+    }
+    let output = sandbox.run(1, &["check", "1.rhai"], "");
+    assert_eq!(output.stdout, "");
+    assert!(
+        output
+            .stderr
+            .contains("import chain too long: 33.rhai is file 33, and a chain may have 32"),
+        "{}",
+        output.stderr
+    );
+}
+
+#[test]
 fn dry_run_that_finds_changes_exits_with_1() {
     let sandbox = Sandbox::new("dry-run-changes");
     sandbox.add_key();

@@ -105,6 +105,11 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   2147483647, and the priority of `mx()` and the priority, the weight and
   the port of `srv()` from 0 to 65535. The next `apply` changes each record
   whose number on the server is another ([Records](zones.md#records)).
+- **A chain of imports has a limit of 32 files**, each of which imports the
+  next. 0.x had none, and crashed at a chain that was long enough.
+  `dnsforge check` fails at the first file past the limit: import it from a
+  file that is earlier in the chain. A file may still import any number of
+  others ([Modules](zones.md#modules)).
 - **Every line of the keystore has to be one that dnsforge can read.** 0.x
   found a secret that isn't base64 only when a zone used its key. Now
   `apply` and every `key` command stop at such a line, whichever key they

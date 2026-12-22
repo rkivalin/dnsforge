@@ -9,6 +9,8 @@ use rhai::{
     Engine, EvalAltResult, GlobalRuntimeState, Module, ModuleResolver, Position, Scope, Shared,
 };
 
+use super::MAX_IMPORT_DEPTH;
+
 type Resolved = std::result::Result<Shared<Module>, Box<EvalAltResult>>;
 
 /// The path that the last `import` of a file that isn't there looked for.
@@ -37,8 +39,8 @@ impl MissingFile {
 }
 
 /// Resolves the path of an `import` from the folder of the file that the
-/// `import` is in, at any depth, runs each file once, and refuses a file that
-/// is still running, as one that imports itself.
+/// `import` is in, runs each file once, and refuses a file that is still
+/// running, as one that imports itself, and one past [`MAX_IMPORT_DEPTH`].
 ///
 /// Rhai's [`FileModuleResolver`] loads the files, but takes a relative path
 /// from one folder for all of them, or from the path of the importing file as
@@ -107,6 +109,14 @@ impl ImportResolver {
             files.extend(source.filter(|source| files.last() != Some(source)));
             files.push(&path);
             let message = format!("import cycle: {}", files.join(" -> "));
+            return Err(EvalAltResult::ErrorRuntime(message.into(), position).into());
+        }
+        let file = running.len() + 1;
+        if file > MAX_IMPORT_DEPTH {
+            let message = format!(
+                "import chain too long: {path} is file {file}, and a chain may have \
+                 {MAX_IMPORT_DEPTH}"
+            );
             return Err(EvalAltResult::ErrorRuntime(message.into(), position).into());
         }
         running.push(path.clone());
