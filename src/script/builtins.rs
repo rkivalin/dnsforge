@@ -91,8 +91,13 @@ impl ScriptState {
 
 type SharedState = Rc<RefCell<ScriptState>>;
 
+/// Parses a name that a record points to, which is absolute with or without
+/// its final dot, as the names of a zone transfer are.
 fn parse_name(s: &str) -> std::result::Result<Name, Box<EvalAltResult>> {
-    Name::from_ascii(s).map_err(|e| format!("invalid DNS name '{s}': {e}").into())
+    let mut name = Name::from_ascii(s)
+        .map_err(|e| -> Box<EvalAltResult> { format!("invalid DNS name '{s}': {e}").into() })?;
+    name.set_fqdn(true);
+    Ok(name)
 }
 
 /// A function that a zone script may call, with what the reference of
@@ -383,7 +388,8 @@ pub const FUNCTIONS: &[Function] = &[
                       tag: &str,
                       value: &str|
                       -> std::result::Result<(), Box<EvalAltResult>> {
-                    let issuer = parse_name(value)?;
+                    let mut issuer = parse_name(value)?;
+                    issuer.set_fqdn(value.ends_with('.'));
                     let caa = match tag {
                         "issue" => CAA::new_issue(false, Some(issuer), vec![]),
                         "issuewild" => CAA::new_issuewild(false, Some(issuer), vec![]),
@@ -533,7 +539,10 @@ fn map_int(map: &Map, key: &str, default: i64) -> std::result::Result<i64, Box<E
 pub(crate) mod tests {
     use std::collections::BTreeSet;
 
+    use hickory_proto::serialize::binary::{BinDecoder, BinEncodable, Restrict};
+
     use super::*;
+    use crate::diff::compute_changes;
 
     /// The name of the function that `signature` calls and the number of its
     /// arguments, as in `zone` and 2 for `zone(domain, key_name)`.
@@ -576,6 +585,75 @@ pub(crate) mod tests {
             })
             .cloned()
             .collect()
+    }
+
+    /// The records that `calls` add to the zone `example.com`.
+    fn records(calls: &str) -> Vec<Record> {
+        let state = SharedState::default();
+        let mut engine = Engine::new();
+        register_builtins(&mut engine, state.clone());
+        engine
+            .run(&format!(
+                r#"server("192.0.2.53"); zone("example.com", "example-key"); {calls}"#
+            ))
+            .unwrap_or_else(|e| panic!("{calls}: {e}"));
+        state.take().into_zones().remove(0).records
+    }
+
+    /// `record` as a zone transfer gives it: its data written to the wire and
+    /// read back.
+    fn from_server(record: &Record) -> Record {
+        let bytes = record.rdata.to_bytes().unwrap();
+        let length = Restrict::new(bytes.len() as u16);
+        let rdata = RData::read(&mut BinDecoder::new(&bytes), record.rtype, length).unwrap();
+        Record {
+            rdata,
+            ..record.clone()
+        }
+    }
+
+    #[test]
+    fn takes_a_target_with_and_without_its_final_dot_or_in_another_case_as_one_name() {
+        for (with, without) in [
+            (
+                r#"cname("www", "web.example.com.")"#,
+                r#"cname("www", "web.example.com")"#,
+            ),
+            (
+                r#"mx("@", 10, "mail.example.com.")"#,
+                r#"mx("@", 10, "mail.example.com")"#,
+            ),
+            (r#"ns("ns1.example.com.")"#, r#"ns("ns1.example.com")"#),
+            (
+                r#"ns("lab", "ns1.example.net.")"#,
+                r#"ns("lab", "ns1.example.net")"#,
+            ),
+            (
+                r#"srv("_sip._tcp", 10, 60, 5060, "sip.example.com.")"#,
+                r#"srv("_sip._tcp", 10, 60, 5060, "sip.example.com")"#,
+            ),
+            (
+                r#"soa("ns1.example.com.", "admin.example.com.", #{})"#,
+                r#"soa("ns1.example.com", "admin.example.com", #{})"#,
+            ),
+            (r#"cname("www", "mail.")"#, r#"cname("www", "mail")"#),
+            (
+                r#"srv("_sip._tcp", 0, 0, 0, ".")"#,
+                r#"srv("_sip._tcp", 0, 0, 0, "")"#,
+            ),
+        ] {
+            let upper = without
+                .replace("example", "EXAMPLE")
+                .replace("mail", "MAIL");
+            let server: Vec<Record> = records(with).iter().map(from_server).collect();
+            for calls in [with, without, &upper] {
+                let changes = compute_changes(&records(calls), &server, &[]);
+                assert!(
+                    changes.is_empty(),
+                    "{calls} differs from {with} on the server: {changes:?}"
+                );
+            }
+        }
     }
 
     #[test]

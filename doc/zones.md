@@ -68,11 +68,10 @@ is a wildcard. A name that ends with a dot is taken as it is, as in
 
 A name that a record points to, the target of an NS, CNAME, MX or SRV
 record and the names of the SOA record, is taken as it is written, never
-relative to the zone. Write it in full, ending with a dot:
-`"mail.example.com."`. `"mail"` would be the name `mail.` at the root, and
-a target written without its dot, as in `"mail.example.com"`, reaches the
-server as the same name with the dot, but dnsforge takes them for two
-names and shows the record as changed on every run.
+relative to the zone, so write it in full. The dot at its end makes no
+difference, and neither does upper or lower case: `"mail.example.com."` and
+`"mail.example.com"` are the same name, and `"mail"` is `mail.` at the
+root, not a name in the zone. The changes show it with the dot.
 
 ## Setting up a zone
 

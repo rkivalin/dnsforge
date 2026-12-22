@@ -136,9 +136,10 @@ cargo test --locked
   read `doc/` and `examples/`. They cover the comparison of records
   (`diff.rs`), the collection of a zone transfer from its messages
   (`dns/axfr.rs`, without a server), the names and the TXT data of records
-  (`dns/record.rs`), the encryption of the keystore, with a blob that older
-  crates encrypted and that a keystore on disk may still hold
-  (`keystore.rs`), `import` from the folder of a zone file, which writes
+  (`dns/record.rs`), the names in the data of the records that the
+  functions of a script add (`script/builtins.rs`), the encryption of the
+  keystore, with a blob that older crates encrypted and that a keystore on
+  disk may still hold (`keystore.rs`), `import` from the folder of a zone file, which writes
   files in the temporary directory (`script/mod.rs`), `--version`, and the
   reference.
 - `tests/exit_codes.rs` runs the binary and checks each exit code of
@@ -152,8 +153,8 @@ cargo test --locked
   an update by accepting it, without a look at its changes.
 - No test runs dnsforge against a real server, checks what an update sends,
   has the server refuse one, reads a BIND key file, runs `key add`, asks
-  for a password, or checks what a function of a script adds: a change to
-  those is tried against the DNS server of
+  for a password, or checks what else a function of a script adds: a change
+  to those is tried against the DNS server of
   [Trying it locally](#trying-it-locally).
 
 ### The reference

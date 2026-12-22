@@ -96,9 +96,6 @@ The server applied the update in a way that differs from the zone file:
   answer, BIND ignores the SOA record, logs `SOA update failed to increment
   serial, ignoring it`, and applies the rest. Run `apply` again
   ([The SOA record](zones.md#the-soa-record)).
-- **A target without its dot.** `cname("www", "example.com")` puts
-  `example.com.` on the server, and dnsforge takes the two for different
-  names. End targets with a dot ([Names](zones.md#names)).
 - **Records of one name and type with different TTLs.** The server keeps
   one TTL for all of them ([`ttl(seconds)`](zones.md#ttlseconds)).
 - **No NS record for the zone, or not all of them.** BIND keeps the last NS
