@@ -265,7 +265,7 @@ fn read_lines() -> Result<Vec<Line>> {
     }
 
     let content = fs::read_to_string(&path)?;
-    let mut lines = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
 
     for (lineno, text) in content.lines().enumerate() {
         let line = text.trim();
@@ -277,9 +277,15 @@ fn read_lines() -> Result<Vec<Line>> {
             continue;
         }
 
-        let entry = parse_line(line).map_err(|problem| {
-            Error::Key(format!("{}:{}: {problem}", path.display(), lineno + 1))
-        })?;
+        let refuse =
+            |problem: &str| Error::Key(format!("{}:{}: {problem}", path.display(), lineno + 1));
+        let entry = parse_line(line).map_err(refuse)?;
+        if let Some(first) = lines.iter().position(|line| line.is_key(&entry.name)) {
+            return Err(refuse(&format!(
+                "the first field, the name of the key, is the one of line {}",
+                first + 1
+            )));
+        }
         lines.push(Line {
             text: text.to_string(),
             key: Some(entry),

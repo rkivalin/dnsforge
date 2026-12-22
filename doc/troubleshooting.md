@@ -58,6 +58,7 @@ with `script error in` and the name of the file.
 | `DNS error: unsupported TSIG algorithm: …` | The key is for an algorithm that dnsforge doesn't sign with, such as `hmac-md5`. Make a key for `hmac-sha256` ([The TSIG key](server.md#the-tsig-key)). |
 | `key error: …/keys.txt:…: invalid format (expected name:tsig-name:algorithm:encryption:data)` | The line of that number in the keystore has too few fields ([The format of the keystore](keys.md#the-format-of-the-keystore)). `apply` and the `key` commands stop there until the line is corrected or taken out. |
 | `key error: …/keys.txt:…: the fourth field is neither 'plain' nor 'encrypted'` | The same for a field of that line: the message says which one and what is wrong with it, as in `the fifth field, the secret, isn't base64`, and never shows what the field has. A secret that `is empty` may come from a script whose variable wasn't set. |
+| `key error: …/keys.txt:…: the first field, the name of the key, is the one of line …` | Two lines of the keystore have one name, and `zone()` could mean either. Correct the file by hand, as no `key` command takes it: take one of the two lines out, or give one another name ([The format of the keystore](keys.md#the-format-of-the-keystore)). |
 | `key error: could not determine data directory` | The user has no home directory that dnsforge can find, as when `HOME` isn't set. |
 
 ## Reaching the server

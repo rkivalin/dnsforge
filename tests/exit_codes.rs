@@ -545,6 +545,10 @@ fn line_that_cannot_be_read_exits_with_1_and_is_named_without_its_secret() {
             format!("example-net:example-key:hmac-sha256:plain:{not_base64}"),
             "the fifth field, the secret, isn't base64",
         ),
+        (
+            format!("example-key:example-net:hmac-sha512:plain:{SECRET_BASE64}"),
+            "the first field, the name of the key, is the one of line 2",
+        ),
     ] {
         let content = format!("# keys\n{}\n{line}\n", key_line("example-key"));
         sandbox.write_keystore(&content);

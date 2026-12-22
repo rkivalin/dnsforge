@@ -116,8 +116,8 @@ example-key:example-key:hmac-sha256:encrypted:BrQjqaqKh7TEYH541MJ+M6PdmEt+Arj3s3
 example-net:example-key:hmac-sha256:plain:J8gvm5cK8BAw0MO7Wy4ojl2W2+v/I5V4n6pCQDf6QDA=
 ```
 
-1. The name of the key, which `zone()` uses. Give each line a name of its
-   own. It doesn't begin with `#` or `//`.
+1. The name of the key, which `zone()` uses. Each line has a name of its
+   own, which doesn't begin with `#` or `//`.
 2. The name of the key on the server, a DNS name, which dnsforge sends with
    each request.
 3. The algorithm: `hmac-sha256`, `hmac-sha384` or `hmac-sha512`. A line may
@@ -135,10 +135,10 @@ skipped, and stay where they are when dnsforge writes the file again:
 `key add` adds its line at the end, and `key remove` takes out the line of
 the key alone.
 
-A line that dnsforge can't read is an error of `apply` and of each `key`
-command, whichever key they are for. The message has the number of the line
-and what is wrong with it, and never its secret
-([Troubleshooting](troubleshooting.md#tsig-keys)).
+A line that dnsforge can't read, or whose name a line before it has, is an
+error of `apply` and of each `key` command, whichever key they are for. The
+message has the number of the line and what is wrong with it, and never its
+secret ([Troubleshooting](troubleshooting.md#tsig-keys)).
 
 ## Encryption
 

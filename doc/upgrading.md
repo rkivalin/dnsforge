@@ -112,6 +112,13 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   `dnsforge key add` wrote the keystore, run `dnsforge key list`, and
   correct or take out the line that it names
   ([The format of the keystore](keys.md#the-format-of-the-keystore)).
+- **Each line of the keystore needs a name of its own.** 0.x took two lines
+  with one name: a zone used the key of the first, and `key remove` took
+  out both. Now `apply` and every `key` command stop at the second. Where
+  something other than `dnsforge key add` wrote the keystore, run `dnsforge
+  key list`, and take the line that it names out of the file, or give it
+  another name; the first line is the one that the zones used ([The format
+  of the keystore](keys.md#the-format-of-the-keystore)).
 - **`dnsforge --version` prints the version**, which 0.x had no option for.
 
 A keystore that `dnsforge key add` wrote needs no change, and a zone file
