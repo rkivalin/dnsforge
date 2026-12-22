@@ -429,8 +429,9 @@ pub const FUNCTIONS: &[Function] = &[
         description: "Describes the SOA record of the zone: its primary name server `mname`, \
                       the mailbox `rname` of its administrator, with a dot for its `@`, and a \
                       map `params` of its timers in seconds, `refresh`, `retry`, `expire` and \
-                      `minimum`, which default to 43200, 7200, 1209600 and 3600. dnsforge keeps \
-                      the serial that the server has.",
+                      `minimum`, which default to 43200, 7200, 1209600 and 3600. The \
+                      script gives no serial: dnsforge sends a changed SOA record with the \
+                      server's serial plus one.",
         returns: None,
         register: |f| {
             let st = f.state();
@@ -445,7 +446,7 @@ pub const FUNCTIONS: &[Function] = &[
                     let minimum = map_int(&params, "minimum", 3600)? as u32;
                     let mname = parse_name(mname)?;
                     let rname = parse_name(rname)?;
-                    // Serial 0 in desired state; diff engine preserves current serial
+                    // The serial is the server's: the comparison ignores this one
                     let soa = SOA::new(
                         mname,
                         rname,

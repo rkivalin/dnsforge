@@ -60,9 +60,17 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   `brew install rkivalin/tap/dnsforge`. One that came from Homebrew
   upgrades with `brew upgrade dnsforge`, which takes longer than it did, as
   it builds.
+- **A change to the SOA record takes effect.** In 0.x, a `soa()` that
+  differed from the server's SOA record showed as a change on every run,
+  and the server ignored it. The next `apply` now changes the record on
+  the server, `--no-confirm` without asking. Before it, run `dnsforge apply
+  --dry-run` and compare the SOA record that it deletes, the server's, with
+  the one that it adds. Where the server's is right, write `soa()` like it
+  or leave `soa()` out ([The SOA record](zones.md#the-soa-record)).
 - **`dnsforge --version` prints the version**, which 0.x had no option for.
 
-The keystore and the zone files of 0.x need no change.
+The keystore of 0.x needs no change, and a zone file only what the list
+above says.
 
 ## From 0.3.0 or earlier to 0.4.0 or later
 

@@ -90,9 +90,11 @@ before it have all of theirs ([Applying](running.md#applying)).
 `apply` said `Done.`, and the next dry run shows the same changes again.
 The server applied the update in a way that differs from the zone file:
 
-- **The SOA record.** BIND ignores the SOA record of an update that keeps
-  the serial, and logs `SOA update failed to increment serial, ignoring
-  it`. Write `soa()` as the server has the record, or leave it out
+- **The SOA record, when something else updates the zone.** dnsforge sends
+  a changed SOA record with the serial that it read plus one. When another
+  update raised the serial after that, as while dnsforge waited for an
+  answer, BIND ignores the SOA record, logs `SOA update failed to increment
+  serial, ignoring it`, and applies the rest. Run `apply` again
   ([The SOA record](zones.md#the-soa-record)).
 - **A target without its dot.** `cname("www", "example.com")` puts
   `example.com.` on the server, and dnsforge takes the two for different

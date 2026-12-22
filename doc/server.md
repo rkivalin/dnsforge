@@ -91,8 +91,9 @@ These directives were tried with BIND 9.20.
 
 ### The zone's file and its serial
 
-BIND raises the serial of the zone's SOA record by one with each update, so
-its secondaries get the changes. Once a zone takes updates, its latest
+BIND raises the serial of the zone's SOA record with each update, so its
+secondaries get the changes: by one, or as `serial-update-method` of the
+zone says, to the time or to the date. Once a zone takes updates, its latest
 records are in the journal, not in its file. To edit the file by hand,
 `rndc freeze` first, which writes the journal into the file and holds the
 updates, and `rndc thaw` after, which loads the file and takes updates
@@ -107,10 +108,26 @@ sudo rndc thaw example.com
 While the zone is frozen, BIND refuses every update, those of dnsforge
 too.
 
-BIND ignores an SOA record in an update when its serial isn't greater than
-the zone's, as RFC 2136 has it, and dnsforge sends the SOA with the zone's
-own serial. A change to the SOA record therefore has to be made in the
-zone's file, as above ([The SOA record](zones.md#the-soa-record)).
+An update of dnsforge that changes the SOA record itself brings its serial:
+the one that the zone had plus one, whatever `serial-update-method` says
+([The SOA record](zones.md#the-soa-record)). BIND takes it as it is and
+doesn't raise it again for the other changes of that update. The next
+update without an SOA record goes by the method of the zone again:
+
+- The secondaries of the zone need nothing: the serial is greater than the
+  one that they have, so they transfer the zone as after any update. After
+  4294967295, the greatest serial, comes 1, which a secondary takes for
+  greater, as RFC 1982 has it. dnsforge never sends 0, as BIND never
+  raises a serial to 0.
+- With the `date` method, or where the serial is a date by hand, the serial
+  after a change of the SOA record is the last one plus one, not the date
+  of that day: `2026010203` becomes `2026010204` on any day, and
+  `2026010299` becomes `2026010300`. The next update sets the date of its
+  day, or adds one while the serial is ahead of that. A serial written by
+  hand has to be greater than the zone's, as always.
+- With the `unixtime` method, the same: the serial is the last one plus
+  one, and the next update sets the time, or adds one while the serial is
+  ahead of it.
 
 ## Split views
 

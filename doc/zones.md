@@ -238,17 +238,24 @@ that the map leaves out takes its default, the value shown above, so `#{}`
 gives all four.
 The record's TTL is the one that `ttl()` set last.
 
-dnsforge leaves the serial to the server, and compares the other fields
-and the TTL. A script without `soa()` leaves the SOA record as the server
-has it.
+`soa()` takes no serial, and dnsforge compares the other fields and the
+TTL. A script without `soa()` leaves the SOA record as the server has it.
 
-When the fields differ, dnsforge sends the SOA record with the serial that
-the server has. RFC 2136 has a server ignore an SOA record in an update
-when its serial isn't greater than the zone's, and BIND does: it logs `SOA
-update failed to increment serial, ignoring it`, applies the rest of the
-update, and keeps its SOA record, so the change shows again on the next
-run. Write `soa()` as the server has the record, or leave it out, and
-change the SOA record on the server itself ([The zone's file and its
+When a field or the TTL differs, dnsforge sends the SOA record with the
+server's serial plus one, as a server ignores an SOA record in an update
+whose serial isn't greater than the zone's (RFC 2136). A dry run shows the
+record as dnsforge sends it, here with another `refresh`:
+
+```
+example.com (example-key):
+  - example.com. 86400 IN SOA ns1.example.com. hostmaster.example.com. 7 43200 7200 1209600 3600
+  + example.com. 86400 IN SOA ns1.example.com. hostmaster.example.com. 8 21600 7200 1209600 3600
+
+2 changes (1 addition, 1 deletion)
+```
+
+An update that changes only other records has no SOA record in it, and the
+server raises the serial by its own method ([The zone's file and its
 serial](server.md#the-zones-file-and-its-serial)).
 
 ### Records of other types

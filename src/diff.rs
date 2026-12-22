@@ -7,7 +7,8 @@ use crate::dns::record::{Change, KeepRule, Record, is_filtered_type};
 ///
 /// Records matching `keeps` rules (name + type) are never deleted.
 /// DNSSEC infrastructure records are always skipped.
-/// SOA records are compared ignoring the serial number.
+/// SOA records are compared ignoring the serial number, and one that differs is
+/// added with the serial that follows the server's.
 pub fn compute_changes(desired: &[Record], current: &[Record], keeps: &[KeepRule]) -> Vec<Change> {
     let mut changes = Vec::new();
 
@@ -17,7 +18,6 @@ pub fn compute_changes(desired: &[Record], current: &[Record], keeps: &[KeepRule
         current.iter().find(|r| r.rtype == RecordType::SOA),
     ) && soa_fields_differ(desired_soa, current_soa)
     {
-        // Build the update SOA with the current serial
         let mut updated = desired_soa.clone();
         if let (RData::SOA(desired_data), RData::SOA(current_data)) =
             (&desired_soa.rdata, &current_soa.rdata)
@@ -25,7 +25,7 @@ pub fn compute_changes(desired: &[Record], current: &[Record], keeps: &[KeepRule
             updated.rdata = RData::SOA(SOA::new(
                 desired_data.mname().clone(),
                 desired_data.rname().clone(),
-                current_data.serial(),
+                next_serial(current_data.serial()),
                 desired_data.refresh(),
                 desired_data.retry(),
                 desired_data.expire(),
@@ -61,6 +61,16 @@ pub fn compute_changes(desired: &[Record], current: &[Record], keeps: &[KeepRule
     }
 
     changes
+}
+
+/// The serial that follows `serial` in the arithmetic of RFC 1982: a server
+/// ignores an SOA record in an update whose serial isn't greater than the
+/// zone's (RFC 2136, section 3.4.2.2).
+///
+/// It is never 0, which some programs take for a serial that isn't set, and
+/// which BIND skips too when it raises a serial.
+fn next_serial(serial: u32) -> u32 {
+    serial.wrapping_add(1).max(1)
 }
 
 /// Compare two SOA records ignoring the serial number.
@@ -203,18 +213,58 @@ mod tests {
         let desired = vec![soa_rec("example.com.", 86400, 0, 7200)];
         let current = vec![soa_rec("example.com.", 86400, 12345, 3600)];
         let changes = compute_changes(&desired, &current, &[]);
-        assert_eq!(changes.len(), 2); // delete old + add new
+        assert_eq!(soa_change(&changes), (12345, 12346));
+        let Change::Add(added) = &changes[1] else {
+            panic!("expected an addition");
+        };
+        assert_eq!(added.rdata.as_soa().unwrap().minimum(), 7200);
+    }
 
-        // The added SOA should have the current serial (12345), not 0
-        let added = changes.iter().find(|c| c.is_add()).unwrap();
-        if let Change::Add(rec) = added {
-            if let RData::SOA(soa) = &rec.rdata {
-                assert_eq!(soa.serial(), 12345);
-                assert_eq!(soa.minimum(), 7200);
-            } else {
-                panic!("expected SOA");
-            }
+    /// The serial of the SOA record that `changes` deletes, and of the one
+    /// that they add, when they do nothing else.
+    fn soa_change(changes: &[Change]) -> (u32, u32) {
+        let [Change::Delete(old), Change::Add(new)] = changes else {
+            panic!("expected one deletion and one addition: {changes:?}");
+        };
+        let serial = |record: &Record| record.rdata.as_soa().unwrap().serial();
+        (serial(old), serial(new))
+    }
+
+    #[test]
+    fn sends_a_changed_soa_with_the_serial_after_the_servers() {
+        let desired = vec![soa_rec("example.com.", 86400, 0, 7200)];
+        for (serial, next) in [(1, 2), (2026122201, 2026122202), (u32::MAX, 1)] {
+            let current = vec![soa_rec("example.com.", 86400, serial, 3600)];
+            let changes = compute_changes(&desired, &current, &[]);
+            assert_eq!(soa_change(&changes), (serial, next));
         }
+    }
+
+    #[test]
+    fn sends_no_soa_with_a_change_to_another_record() {
+        let desired = vec![
+            soa_rec("example.com.", 86400, 0, 3600),
+            a_rec("www.example.com.", 3600, "192.0.2.1"),
+        ];
+        let current = vec![soa_rec("example.com.", 86400, 12345, 3600)];
+        let changes = compute_changes(&desired, &current, &[]);
+        assert_eq!(changes.len(), 1);
+        assert!(matches!(&changes[0], Change::Add(record) if record.rtype == RecordType::A));
+    }
+
+    #[test]
+    fn raises_the_serial_past_every_value_and_never_to_zero() {
+        // The definition of "greater than" in RFC 1982, section 3.2.
+        let greater = |a: u32, b: u32| a != b && a.wrapping_sub(b) < 1 << 31;
+        for serial in [0, 1, i32::MAX as u32, 1 << 31, u32::MAX - 1, u32::MAX] {
+            let next = next_serial(serial);
+            assert!(greater(next, serial), "{next} isn't after {serial}");
+            assert_ne!(next, 0, "after {serial}");
+        }
+        assert_eq!(next_serial(0), 1);
+        assert_eq!(next_serial(i32::MAX as u32), 1 << 31);
+        assert_eq!(next_serial(u32::MAX - 1), u32::MAX);
+        assert_eq!(next_serial(u32::MAX), 1);
     }
 
     #[test]

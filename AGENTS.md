@@ -52,7 +52,7 @@ and changes with it, as [The reference](#the-reference) says.
   those that hickory doesn't know. `diff.rs` compares records whole, TTL
   included, never deletes what a `keep()` rule names, and compares the SOA
   record without its serial, sending a changed one with the server's
-  serial.
+  serial plus one, as a server ignores one whose serial isn't greater.
 - `dns/axfr.rs` reads a zone over TCP, across as many messages as the
   server sends, up to the closing SOA record. `dns/update.rs` sends the
   changes of a zone as one update over TCP, with no prerequisite on what
