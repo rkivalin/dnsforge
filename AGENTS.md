@@ -154,8 +154,9 @@ cargo test --locked
   `HOME` and `XDG_DATA_HOME` in a temporary directory, which holds its
   keystore, so the user's own is never read. The server of these tests is a
   thread that listens on `127.0.0.1` and answers signed requests: a
-  transfer with a zone of one address, and an update by accepting it,
-  without a look at its changes.
+  transfer with a zone of one address, an update by accepting it, without a
+  look at its changes, and a request that another key signed by refusing
+  it.
 - No test runs dnsforge against a real server, checks what an update sends,
   has the server refuse one, asks for a password, or checks what else a
   function of a script adds: a change to those is tried against the DNS
@@ -432,14 +433,12 @@ domain, or another repository of the same account, is not.
 - `kivalin.dev`, the site of the project, which shows its docs.
 
 The sites of Rhai, `rhai.rs`, and of rustup, `rustup.rs`, which the docs
-link to, the repository of hickory-dns, which a message of that library
-in `doc/troubleshooting.md` names, and `letsencrypt.org`, the domain of
-the certificate authority in the CAA record of `examples/example.rhai`,
-are named as the public projects and services that they are, and the
-try-out names the image that ISC publishes for BIND. Everything else
-uses `example.com` and names under it, such as `ns1.example.com` and
-`mail.example.com`, `example.net` for a second zone or a name outside the
-zone, addresses of the ranges reserved for documentation, such as
+link to, and `letsencrypt.org`, the domain of the certificate authority in
+the CAA record of `examples/example.rhai`, are named as the public projects
+and services that they are, and the try-out names the image that ISC
+publishes for BIND. Everything else uses `example.com` and names under it,
+such as `ns1.example.com` and `mail.example.com`, `example.net` for a
+second zone or a name outside the zone, addresses of the ranges reserved for documentation, such as
 `192.0.2.53`, `198.51.100.53`, `203.0.113.1` and `2001:db8::10`, the TSIG
 keys `example-key`, `internal-key` and `external-key`, `example-net` as a
 second name in the keystore, `my-tsig-key` in `examples/example.rhai`, the

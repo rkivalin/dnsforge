@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
 use hickory_proto::ProtoError;
+use hickory_proto::dnssec::rdata::DNSSECRData;
 use hickory_proto::dnssec::rdata::tsig::TsigAlgorithm;
 use hickory_proto::dnssec::tsig::TSigner;
 use hickory_proto::op::{Message, MessageFinalizer, MessageVerifier};
-use hickory_proto::rr::{Name, Record};
+use hickory_proto::rr::{Name, RData, Record};
 
 use crate::error::{Error, Result};
 use crate::keystore::TsigKey;
@@ -15,6 +16,9 @@ use crate::keystore::TsigKey;
 /// overrides `should_finalize_message` to always return true, so regular queries
 /// are also TSIG-signed. This is needed when the DNS server uses TSIG keys for
 /// view selection.
+///
+/// Its verifier says when the server refused the signature of the request,
+/// which the one of TSigner reports as a truncated signature of the response.
 struct AlwaysSignTsig(TSigner);
 
 impl MessageFinalizer for AlwaysSignTsig {
@@ -23,12 +27,38 @@ impl MessageFinalizer for AlwaysSignTsig {
         message: &Message,
         current_time: u32,
     ) -> std::result::Result<(Vec<Record>, Option<MessageVerifier>), ProtoError> {
-        self.0.finalize_message(message, current_time)
+        let (records, verifier) = self.0.finalize_message(message, current_time)?;
+        let verifier = verifier.map(|mut verify| -> MessageVerifier {
+            Box::new(move |response| {
+                verify(response).map_err(|e| {
+                    if refuses_signature(response) {
+                        ProtoError::from(
+                            "the server refused the signature of the request; check the name, \
+                             the algorithm and the secret of the TSIG key",
+                        )
+                    } else {
+                        e
+                    }
+                })
+            })
+        });
+        Ok((records, verifier))
     }
 
     fn should_finalize_message(&self, _message: &Message) -> bool {
         true
     }
+}
+
+/// Whether a response has a TSIG record without a signature, as the answer to
+/// a request whose key the server doesn't know or whose signature is wrong
+/// (RFC 8945, section 5.3.2).
+fn refuses_signature(response: &[u8]) -> bool {
+    Message::from_vec(response).is_ok_and(|response| {
+        response.signature().iter().any(|record| {
+            matches!(record.data(), RData::DNSSEC(DNSSECRData::TSIG(tsig)) if tsig.mac().is_empty())
+        })
+    })
 }
 
 /// Create a TSIG signer from a loaded key.

@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::{env, fs, process, thread};
 
+use hickory_proto::dnssec::rdata::DNSSECRData;
 use hickory_proto::dnssec::rdata::tsig::{TSIG, TsigAlgorithm, make_tsig_record};
 use hickory_proto::dnssec::tsig::TSigner;
-use hickory_proto::op::{Message, MessageType};
+use hickory_proto::op::{Message, MessageType, ResponseCode};
 use hickory_proto::rr::rdata::{A, SOA};
 use hickory_proto::rr::{Name, RData, Record, RecordType};
 use hickory_proto::serialize::binary::BinEncoder;
@@ -154,7 +155,7 @@ fn start_server() -> SocketAddr {
     address
 }
 
-/// Answers one request, signed with `example-key`.
+/// Answers one request, and refuses one that `example-key` didn't sign.
 fn answer(mut stream: TcpStream) -> io::Result<()> {
     let mut length = [0; 2];
     stream.read_exact(&mut length)?;
@@ -164,9 +165,11 @@ fn answer(mut stream: TcpStream) -> io::Result<()> {
     let key = Name::from_ascii("example-key.").unwrap();
     let algorithm = TsigAlgorithm::HmacSha256;
     let signer = TSigner::new(SECRET.to_vec(), algorithm.clone(), key.clone(), 300).unwrap();
-    let (request_mac, _, time) = signer.verify_message_byte(None, &bytes, true).unwrap();
-
     let request = Message::from_vec(&bytes).unwrap();
+    let Ok((request_mac, _, time)) = signer.verify_message_byte(None, &bytes, true) else {
+        return refuse(stream, &request);
+    };
+
     let mut response = Message::new();
     response
         .set_id(request.id())
@@ -208,6 +211,38 @@ fn answer(mut stream: TcpStream) -> io::Result<()> {
     let mac = signer.sign(&signed).unwrap();
     response.add_tsig(make_tsig_record(key, tsig.set_mac(mac)));
 
+    send(stream, &response)
+}
+
+/// Refuses the signature of a request as a server does: with a TSIG record
+/// that has the error and no signature (RFC 8945, section 5.3.2).
+fn refuse(stream: TcpStream, request: &Message) -> io::Result<()> {
+    const BADSIG: u16 = 16;
+    let record = &request.signature()[0];
+    let RData::DNSSEC(DNSSECRData::TSIG(signature)) = record.data() else {
+        panic!("a request without a TSIG record");
+    };
+    let tsig = TSIG::new(
+        signature.algorithm().clone(),
+        0,
+        0,
+        Vec::new(),
+        request.id(),
+        BADSIG,
+        Vec::new(),
+    );
+    let mut response = Message::new();
+    response
+        .set_id(request.id())
+        .set_message_type(MessageType::Response)
+        .set_op_code(request.op_code())
+        .set_response_code(ResponseCode::NotAuth)
+        .add_queries(request.queries().to_vec())
+        .add_tsig(make_tsig_record(record.name().clone(), tsig));
+    send(stream, &response)
+}
+
+fn send(mut stream: TcpStream, response: &Message) -> io::Result<()> {
     let bytes = response.to_vec().unwrap();
     stream.write_all(&u16::try_from(bytes.len()).unwrap().to_be_bytes())?;
     stream.write_all(&bytes)
@@ -319,6 +354,28 @@ fn dry_run_without_its_key_exits_with_1_and_names_the_keystore() {
             sandbox.keystore().display()
         )
     );
+}
+
+#[test]
+fn dry_run_whose_signature_the_server_refuses_exits_with_1_and_says_what_to_check() {
+    let sandbox = Sandbox::new("dry-run-signature");
+    sandbox.add_zone(start_server(), "192.0.2.10");
+    for line in [
+        "example-key:example-key:hmac-sha256:plain:YW5vdGhlciBzZWNyZXQ=".to_string(),
+        format!("example-key:internal-key:hmac-sha256:plain:{SECRET_BASE64}"),
+        format!("example-key:example-key:hmac-sha512:plain:{SECRET_BASE64}"),
+    ] {
+        sandbox.write_keystore(&line);
+        let output = sandbox.run(1, &["apply", "--dry-run", "example.com.rhai"], "");
+        assert_eq!(output.stdout, "", "{line}");
+        assert_eq!(
+            output.stderr,
+            "Error: DNS error: AXFR query for example.com failed: the server refused the \
+             signature of the request; check the name, the algorithm and the secret of the \
+             TSIG key\n",
+            "{line}"
+        );
+    }
 }
 
 #[test]
