@@ -445,7 +445,7 @@ The names below are the exception: they are the project's own and public
 on purpose. Only the names listed are public: another host of the same
 domain, or another repository of the same account, is not.
 
-- `Roman Kivalin <roman@shl.dev>`, the maintainer, in the metadata of the
+- `Roman Kivalin <roman@kivalin.dev>`, the maintainer, in the metadata of the
   packages, and the name alone in `LICENSE`.
 - `rkivalin`, the maintainer's account on GitHub, and its repository
   `github.com/rkivalin/dnsforge`, with the releases, the source archives

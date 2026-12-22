@@ -10,7 +10,7 @@ version_schema: none
 release: 1
 section: admin
 priority: optional
-maintainer: Roman Kivalin <roman@shl.dev>
+maintainer: Roman Kivalin <roman@kivalin.dev>
 description: Declarative DNS zone manager with Rhai scripting
 homepage: https://github.com/rkivalin/dnsforge
 license: MIT
@@ -36,7 +36,7 @@ contents:
       mode: 0644
 
 archlinux:
-  packager: Roman Kivalin <roman@shl.dev>
+  packager: Roman Kivalin <roman@kivalin.dev>
 
 overrides:
   deb:
