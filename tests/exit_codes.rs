@@ -52,12 +52,15 @@ impl Sandbox {
         self.root.join(data).join("dnsforge/keys.txt")
     }
 
-    /// Writes a keystore with the key `example-key`, without a password.
-    fn add_key(&self) {
+    fn write_keystore(&self, content: &str) {
         let path = self.keystore();
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let line = format!("example-key:example-key:hmac-sha256:plain:{SECRET_BASE64}\n");
-        fs::write(path, line).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    /// Writes a keystore with the key `example-key`, without a password.
+    fn add_key(&self) {
+        self.write_keystore(&format!("{}\n", key_line("example-key")));
     }
 
     /// Writes `example.com.rhai`, whose zone on `server` has one record.
@@ -106,6 +109,18 @@ impl Sandbox {
         );
         Output { stdout, stderr }
     }
+}
+
+/// The line of a keystore with the key `name`, without a password.
+fn key_line(name: &str) -> String {
+    format!("{name}:example-key:hmac-sha256:plain:{SECRET_BASE64}")
+}
+
+/// The key `example-key` as a key file in BIND's format.
+fn key_file() -> String {
+    format!(
+        "key \"example-key\" {{\n\talgorithm hmac-sha256;\n\tsecret \"{SECRET_BASE64}\";\n}};\n"
+    )
 }
 
 impl Drop for Sandbox {
@@ -367,10 +382,7 @@ fn key_commands_exit_with_0_and_with_1_for_a_key_that_is_not_there() {
 #[test]
 fn key_add_without_a_password_needs_no_terminal() {
     let sandbox = Sandbox::new("key-add");
-    let key_file = format!(
-        "key \"example-key\" {{\n\talgorithm hmac-sha256;\n\tsecret \"{SECRET_BASE64}\";\n}};\n"
-    );
-    fs::write(sandbox.root.join("example-key.key"), &key_file).unwrap();
+    fs::write(sandbox.root.join("example-key.key"), key_file()).unwrap();
 
     let output = sandbox.run(1, &["key", "add", "example-key.key"], "");
     assert_eq!(output.stdout, "");
@@ -392,7 +404,7 @@ fn key_add_without_a_password_needs_no_terminal() {
     assert_eq!(output.stderr, "Imported key 'example-key' (hmac-sha256)\n");
 
     let args = ["key", "add", "--no-password", "--name", "example-net"];
-    let output = sandbox.run(0, &args, &key_file);
+    let output = sandbox.run(0, &args, &key_file());
     assert_eq!(
         output.stderr,
         "Imported key 'example-net' (tsig: example-key, hmac-sha256)\n"
@@ -407,6 +419,30 @@ fn key_add_without_a_password_needs_no_terminal() {
     sandbox.add_zone(start_server(), "192.0.2.11");
     let output = sandbox.run(0, &["apply", "--no-confirm", "example.com.rhai"], "");
     assert_eq!(output.stderr, "Done.\n");
+}
+
+#[test]
+fn key_add_and_key_remove_keep_the_other_lines_of_the_keystore() {
+    let sandbox = Sandbox::new("key-comments");
+    let [first, second, added] = ["example-net", "internal-key", "external-key"].map(key_line);
+    sandbox.write_keystore(&format!(
+        "# written by a script\n\n{first}\n  // the internal view\n{second}\n\n# end"
+    ));
+
+    let args = ["key", "add", "--no-password", "--name", "external-key"];
+    sandbox.run(0, &args, &key_file());
+    assert_eq!(
+        fs::read_to_string(sandbox.keystore()).unwrap(),
+        format!(
+            "# written by a script\n\n{first}\n  // the internal view\n{second}\n\n# end\n{added}\n"
+        )
+    );
+
+    sandbox.run(0, &["key", "remove", "example-net"], "");
+    assert_eq!(
+        fs::read_to_string(sandbox.keystore()).unwrap(),
+        format!("# written by a script\n\n  // the internal view\n{second}\n\n# end\n{added}\n")
+    );
 }
 
 #[test]

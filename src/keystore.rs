@@ -36,6 +36,38 @@ struct KeyEntry {
     data: String,
 }
 
+/// A line of the keys file.
+struct Line {
+    /// The line as the file has it
+    text: String,
+    /// The key of the line, or none for a comment or an empty line
+    key: Option<KeyEntry>,
+}
+
+impl Line {
+    /// Whether the line has the key of that reference name.
+    fn is_key(&self, name: &str) -> bool {
+        self.key.as_ref().is_some_and(|key| key.name == name)
+    }
+}
+
+impl From<KeyEntry> for Line {
+    fn from(entry: KeyEntry) -> Self {
+        let encryption = if entry.encrypted {
+            "encrypted"
+        } else {
+            "plain"
+        };
+        Self {
+            text: format!(
+                "{}:{}:{}:{encryption}:{}",
+                entry.name, entry.tsig_name, entry.algorithm, entry.data
+            ),
+            key: Some(entry),
+        }
+    }
+}
+
 /// Password cache for decrypting multiple keys without repeated prompts.
 pub struct PasswordCache {
     passwords: Vec<String>,
@@ -87,9 +119,10 @@ pub struct KeyInfo {
 
 /// List all stored keys.
 pub fn list_keys() -> Result<Vec<KeyInfo>> {
-    let entries = read_entries()?;
-    Ok(entries
+    let lines = read_lines()?;
+    Ok(lines
         .into_iter()
+        .filter_map(|line| line.key)
         .map(|e| KeyInfo {
             name: e.name,
             tsig_name: e.tsig_name,
@@ -102,9 +135,10 @@ pub fn list_keys() -> Result<Vec<KeyInfo>> {
 /// Load a TSIG key by reference name, decrypting if needed.
 pub fn load_key(name: &str, pw_cache: &mut PasswordCache) -> Result<TsigKey> {
     let path = keys_file_path()?;
-    let entries = read_entries()?;
-    let entry = entries
+    let lines = read_lines()?;
+    let entry = lines
         .iter()
+        .filter_map(|line| line.key.as_ref())
         .find(|e| e.name == name)
         .ok_or_else(|| Error::KeyNotFound {
             name: name.to_string(),
@@ -148,8 +182,8 @@ pub fn add_key(
     let ref_name = name_override.unwrap_or(&parsed.tsig_name);
 
     // Check for duplicates
-    let mut entries = read_entries()?;
-    if entries.iter().any(|e| e.name == ref_name) {
+    let mut lines = read_lines()?;
+    if lines.iter().any(|line| line.is_key(ref_name)) {
         return Err(Error::Key(format!("key '{ref_name}' already exists")));
     }
 
@@ -177,8 +211,8 @@ pub fn add_key(
         data,
     };
 
-    entries.push(entry);
-    write_entries(&entries)?;
+    lines.push(entry.into());
+    write_lines(&lines)?;
 
     Ok(KeyInfo {
         name: ref_name.to_string(),
@@ -199,33 +233,37 @@ fn prompt_new_password(prompt: &str) -> Result<String> {
 
 /// Remove a key by reference name.
 pub fn remove_key(name: &str) -> Result<()> {
-    let mut entries = read_entries()?;
-    let before = entries.len();
-    entries.retain(|e| e.name != name);
-    if entries.len() == before {
+    let mut lines = read_lines()?;
+    let before = lines.len();
+    lines.retain(|line| !line.is_key(name));
+    if lines.len() == before {
         return Err(Error::KeyNotFound {
             name: name.to_string(),
             path: keys_file_path()?,
         });
     }
-    write_entries(&entries)
+    write_lines(&lines)
 }
 
 // -- File I/O --
 
-/// Read all key entries from the keys file.
-fn read_entries() -> Result<Vec<KeyEntry>> {
+/// Read all lines of the keys file.
+fn read_lines() -> Result<Vec<Line>> {
     let path = keys_file_path()?;
     if !path.exists() {
         return Ok(Vec::new());
     }
 
     let content = fs::read_to_string(&path)?;
-    let mut entries = Vec::new();
+    let mut lines = Vec::new();
 
-    for (lineno, line) in content.lines().enumerate() {
-        let line = line.trim();
+    for (lineno, text) in content.lines().enumerate() {
+        let line = text.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+            lines.push(Line {
+                text: text.to_string(),
+                key: None,
+            });
             continue;
         }
 
@@ -250,36 +288,32 @@ fn read_entries() -> Result<Vec<KeyEntry>> {
             }
         };
 
-        entries.push(KeyEntry {
-            name: parts[0].to_string(),
-            tsig_name: parts[1].to_string(),
-            algorithm: parts[2].to_string(),
-            encrypted,
-            data: parts[4].to_string(),
+        lines.push(Line {
+            text: text.to_string(),
+            key: Some(KeyEntry {
+                name: parts[0].to_string(),
+                tsig_name: parts[1].to_string(),
+                algorithm: parts[2].to_string(),
+                encrypted,
+                data: parts[4].to_string(),
+            }),
         });
     }
 
-    Ok(entries)
+    Ok(lines)
 }
 
-/// Write all key entries to the keys file (atomically via rename).
-fn write_entries(entries: &[KeyEntry]) -> Result<()> {
+/// Write all lines to the keys file (atomically via rename).
+fn write_lines(lines: &[Line]) -> Result<()> {
     let path = keys_file_path()?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
 
     let mut content = String::new();
-    for entry in entries {
-        let enc = if entry.encrypted {
-            "encrypted"
-        } else {
-            "plain"
-        };
-        content.push_str(&format!(
-            "{}:{}:{}:{}:{}\n",
-            entry.name, entry.tsig_name, entry.algorithm, enc, entry.data
-        ));
+    for line in lines {
+        content.push_str(&line.text);
+        content.push('\n');
     }
 
     let tmp_path = path.with_extension("tmp");

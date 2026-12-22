@@ -105,8 +105,10 @@ example-net:example-key:hmac-sha256:plain:J8gvm5cK8BAw0MO7Wy4ojl2W2+v/I5V4n6pCQD
 
 They are the name of the key, its name on the server, its algorithm,
 `plain` or `encrypted`, and the secret: in base64 as the key file has it
-for `plain`, or encrypted. dnsforge skips empty lines and lines that begin
-with `#` or `//`, but doesn't keep them when it writes the file again.
+for `plain`, or encrypted. Empty lines, and comments, the lines that begin
+with `#` or `//`, are skipped, and stay where they are when dnsforge writes
+the file again: `key add` adds its line at the end, and `key remove` takes
+out the line of the key alone.
 
 ## Encryption
 
