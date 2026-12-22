@@ -25,6 +25,7 @@ with `script error in` and the name of the file.
 | `Variable not found: …` | A name that the script doesn't define, or a variable of `let` used inside a function, which sees only its arguments and the constants through `global::` ([Functions](zones.md#functions)). |
 | `Runtime error: no server defined; call server() before zone()` | A `zone()` comes before any `server()`. |
 | `Runtime error: no zone defined yet; call zone() first` | A record or a keep rule comes before any `zone()`. |
+| `Runtime error: no zone defined yet; call ttl() after zone()` | A `ttl()` comes before any `zone()`. Each `zone()` starts with a TTL of 3600, so write `ttl()` after it ([`ttl(seconds)`](zones.md#ttlseconds)). |
 | `no zones defined` | The file, with what it imports, has no `zone()`. |
 | `Runtime error: invalid IPv4 address '…': invalid IPv4 address syntax` | `a()` takes an IPv4 address alone, without a prefix length. The same with IPv6 is from `aaaa()`. |
 | `Runtime error: invalid DNS name '…': …` | A target, or a name of the SOA record or of a CAA record, isn't a DNS name, as with two dots in a row. |

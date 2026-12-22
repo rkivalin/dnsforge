@@ -93,6 +93,11 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   authority may issue: `caa("@", "issue", ";")`. The next `apply` replaces
   the record on the server. `dnsforge check` fails at a value to change
   ([Certificate authorities](zones.md#certificate-authorities)).
+- **A `ttl()` before the first `zone()` is an error.** 0.x ran it to no
+  effect, as each `zone()` sets the TTL back to 3600. `dnsforge check` fails
+  at such a `ttl()`. Take it out to leave the records as they are, or write
+  it after each `zone()` whose records should have that TTL, which changes
+  them on the server ([`ttl(seconds)`](zones.md#ttlseconds)).
 - **Every line of the keystore has to be one that dnsforge can read.** 0.x
   found a secret that isn't base64 only when a zone used its key. Now
   `apply` and every `key` command stop at such a line, whichever key they

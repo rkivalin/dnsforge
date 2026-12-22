@@ -183,7 +183,7 @@
         },
         {
           "cells": {
-            "description": "Sets the TTL of the records that follow, in seconds, up to the next `ttl()` or `zone()`.",
+            "description": "Sets the TTL of the records that follow, in seconds, up to the next `ttl()` or `zone()`. It needs a `zone()` before it.",
             "signatures": [
               "ttl(seconds)"
             ]

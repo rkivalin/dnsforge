@@ -105,8 +105,10 @@ split views ([Split views](#split-views)). dnsforge shows a view as
 ### `ttl(seconds)`
 
 The TTL of the records that follow, in seconds, until the next `ttl()` or
-`zone()`. It is 3600 at the start of each zone. dnsforge compares TTLs too:
-a record whose TTL differs from the server's is a change.
+`zone()`. It is 3600 at the start of each zone, so `ttl()` comes after the
+`zone()` that it is for, and before the first `zone()` it is an error.
+dnsforge compares TTLs too: a record whose TTL differs from the server's is
+a change.
 
 Records of the same name and type form one set on the server, which has a
 single TTL. Give them the same TTL: the server keeps one for all of them,

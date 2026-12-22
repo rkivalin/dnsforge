@@ -76,6 +76,14 @@ impl ScriptState {
         Ok(())
     }
 
+    fn set_ttl(&mut self, ttl: u32) -> std::result::Result<(), Box<EvalAltResult>> {
+        if self.zones.is_empty() {
+            return Err("no zone defined yet; call ttl() after zone()".into());
+        }
+        self.ttl = ttl;
+        Ok(())
+    }
+
     fn add_txt(
         &mut self,
         name: &str,
@@ -233,13 +241,15 @@ pub const FUNCTIONS: &[Function] = &[
         name: "ttl",
         signatures: &["ttl(seconds)"],
         description: "Sets the TTL of the records that follow, in seconds, up to the next \
-                      `ttl()` or `zone()`.",
+                      `ttl()` or `zone()`. It needs a `zone()` before it.",
         returns: None,
         register: |f| {
             let st = f.state();
-            f.signature(move |seconds: i64| {
-                st.borrow_mut().ttl = seconds as u32;
-            });
+            f.signature(
+                move |seconds: i64| -> std::result::Result<(), Box<EvalAltResult>> {
+                    st.borrow_mut().set_ttl(seconds as u32)
+                },
+            );
         },
     },
     Function {
@@ -811,6 +821,21 @@ pub(crate) mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn refuses_a_ttl_before_the_first_zone() {
+        let mut engine = Engine::new();
+        register_builtins(&mut engine, SharedState::default());
+        let error = engine
+            .run(r#"server("192.0.2.53"); ttl(300); zone("example.com", "example-key");"#)
+            .expect_err("a ttl() before the first zone() was taken")
+            .to_string();
+        assert!(
+            error.contains("no zone defined yet; call ttl() after zone()"),
+            "{error}"
+        );
+        assert_eq!(records(r#"ttl(300); a("@", "192.0.2.10");"#)[0].ttl, 300);
     }
 
     #[test]
