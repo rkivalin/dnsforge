@@ -21,7 +21,8 @@ hickory-client = "0.25"
 clap = { version = "4", features = ["derive"] }
 
 # Scripting
-rhai = "1"
+# internals: the type of the state that an import runs with
+rhai = { version = "1", features = ["internals"] }
 
 # Async
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "io-util"] }
@@ -56,5 +57,3 @@ futures-core = "0.3"
 # What src/reference.rs needs, in the tests alone
 clap = { version = "4", features = ["env"] }
 serde_json = "1"
-# The functions that an engine has, which the tests compare with the table
-rhai = { version = "1", features = ["internals"] }

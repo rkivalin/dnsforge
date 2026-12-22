@@ -1,16 +1,17 @@
 pub mod builtins;
+mod imports;
 
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
 use rhai::Engine;
-use rhai::module_resolvers::FileModuleResolver;
 
 use crate::dns::record::ZoneDefinition;
 use crate::error::{Error, Result};
 
 use builtins::{ScriptState, register_builtins};
+use imports::{ImportResolver, MissingFile};
 
 /// Evaluate a zone definition file and return the collected zone definitions.
 pub fn evaluate_file(path: &Path) -> Result<Vec<ZoneDefinition>> {
@@ -26,16 +27,8 @@ pub fn evaluate_file(path: &Path) -> Result<Vec<ZoneDefinition>> {
         engine.set_max_array_size(10_000);
         engine.set_max_map_size(1_000);
 
-        // Resolve relative imports against the zone file's directory rather
-        // than the cwd; without a base path, rhai loses the directory for
-        // transitively imported modules.
-        match path.parent() {
-            Some(dir) if !dir.as_os_str().is_empty() => {
-                engine.set_module_resolver(FileModuleResolver::new_with_path(dir));
-            }
-            _ => {}
-        }
-
+        let missing = MissingFile::default();
+        engine.set_module_resolver(ImportResolver::new(missing.clone()));
         register_builtins(&mut engine, state.clone());
 
         let ast = engine
@@ -47,7 +40,7 @@ pub fn evaluate_file(path: &Path) -> Result<Vec<ZoneDefinition>> {
 
         engine.run_ast(&ast).map_err(|e| Error::Script {
             file: path.display().to_string(),
-            message: e.to_string(),
+            message: missing.name_in(e).to_string(),
         })?;
     }
 
@@ -73,37 +66,160 @@ pub fn evaluate_file(path: &Path) -> Result<Vec<ZoneDefinition>> {
 mod tests {
     use super::*;
     use std::fs;
+    use std::path::PathBuf;
+
+    /// A folder of zone files in the temporary directory, removed at the end.
+    /// The current directory has none of them.
+    struct Tree(PathBuf);
+
+    impl Tree {
+        fn new(test: &str, files: &[(&str, &str)]) -> Self {
+            let dir = format!("dnsforge-import-{test}-{}", std::process::id());
+            let tree = Self(std::env::temp_dir().join(dir));
+            for (path, script) in files {
+                let path = tree.0.join(path);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, script).unwrap();
+            }
+            tree
+        }
+
+        /// The domains of the zones that the file `path` describes.
+        fn domains(&self, path: &str) -> Vec<String> {
+            let zones = evaluate_file(&self.0.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+            zones.into_iter().map(|zone| zone.domain).collect()
+        }
+
+        fn error(&self, path: &str) -> String {
+            evaluate_file(&self.0.join(path)).unwrap_err().to_string()
+        }
+    }
+
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    const COMMON: &str = r#"export const DOMAIN = "example.com";"#;
+    const ZONE: &str = r#"
+import "common.rhai" as common;
+server("ns1.example.com");
+zone(common::DOMAIN, "example-key");
+"#;
 
     #[test]
-    fn imports_resolve_relative_to_script_dir() {
-        let dir = std::env::temp_dir().join(format!("dnsforge-import-test-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(
-            dir.join("common.rhai"),
-            r#"export const domain = "example.com";"#,
-        )
-        .unwrap();
-        fs::write(
-            dir.join("zone.rhai"),
-            r#"
-import "common.rhai" as c;
-server("ns.example.com");
-zone(c::domain, "test-key");
+    fn resolves_the_imports_of_files_in_one_folder() {
+        let tree = Tree::new(
+            "one-folder",
+            &[
+                ("common.rhai", COMMON),
+                ("zone.rhai", ZONE),
+                ("all.rhai", r#"import "zone.rhai";"#),
+            ],
+        );
+        assert_eq!(tree.domains("zone.rhai"), ["example.com"]);
+        assert_eq!(tree.domains("all.rhai"), ["example.com"]);
+    }
+
+    #[test]
+    fn resolves_an_import_from_the_folder_of_the_file_that_it_is_in() {
+        let tree = Tree::new(
+            "two-folders",
+            &[
+                ("all.rhai", r#"import "zones/zone.rhai";"#),
+                ("zones/zone.rhai", ZONE),
+                ("zones/common.rhai", COMMON),
+                ("common.rhai", r#"export const DOMAIN = "example.net";"#),
+            ],
+        );
+        assert_eq!(tree.domains("all.rhai"), ["example.com"]);
+        assert_eq!(tree.domains("zones/zone.rhai"), ["example.com"]);
+    }
+
+    #[test]
+    fn resolves_an_import_in_a_function_from_the_folder_of_its_file() {
+        let tree = Tree::new(
+            "function",
+            &[
+                (
+                    "zone.rhai",
+                    r#"
+import "lib/names.rhai" as names;
+server("ns1.example.com");
+zone(names::domain(), "example-key");
 "#,
-        )
-        .unwrap();
-        fs::write(dir.join("all.rhai"), r#"import "zone.rhai";"#).unwrap();
+                ),
+                (
+                    "lib/names.rhai",
+                    r#"
+fn read() { import "common.rhai" as common; common::DOMAIN }
+fn domain() { read() }
+"#,
+                ),
+                ("lib/common.rhai", COMMON),
+            ],
+        );
+        assert_eq!(tree.domains("zone.rhai"), ["example.com"]);
+    }
 
-        // The cwd contains none of these files, so this only passes if
-        // imports resolve against the script's directory.
-        let zones = evaluate_file(&dir.join("zone.rhai")).unwrap();
-        assert_eq!(zones[0].domain, "example.com");
+    #[test]
+    fn runs_a_file_once_whichever_path_imports_it() {
+        let tree = Tree::new(
+            "once",
+            &[
+                (
+                    "all.rhai",
+                    r#"import "zone.rhai"; import "sub/up.rhai"; import "sub/../zone.rhai";"#,
+                ),
+                ("sub/up.rhai", r#"import "../zone.rhai";"#),
+                ("zone.rhai", ZONE),
+                ("common.rhai", COMMON),
+            ],
+        );
+        assert_eq!(tree.domains("sub/up.rhai"), ["example.com"]);
+        assert_eq!(tree.domains("all.rhai"), ["example.com"]);
+    }
 
-        // Transitive import: all.rhai -> zone.rhai -> common.rhai
-        let zones = evaluate_file(&dir.join("all.rhai")).unwrap();
-        assert_eq!(zones.len(), 1);
-        assert_eq!(zones[0].domain, "example.com");
+    #[test]
+    fn names_the_path_that_an_import_looked_for() {
+        let tree = Tree::new(
+            "missing",
+            &[
+                ("all.rhai", r#"import "zones/zone.rhai";"#),
+                ("zones/zone.rhai", ZONE),
+                ("common.rhai", COMMON),
+            ],
+        );
+        let missing = tree.0.join("zones/common.rhai");
+        for file in ["all.rhai", "zones/zone.rhai"] {
+            let error = tree.error(file);
+            let expected = format!(
+                "script error in {}: Module not found: {} (line 2, position 8)",
+                tree.0.join(file).display(),
+                missing.display()
+            );
+            assert!(error.starts_with(&expected), "{error}\nisn't\n{expected}");
+        }
+    }
 
-        fs::remove_dir_all(&dir).ok();
+    #[test]
+    fn counts_the_operations_of_imports_towards_the_limit_of_the_script() {
+        let half = "let i = 0; while i < 9000 { i += 1; }";
+        let tree = Tree::new(
+            "operations",
+            &[
+                ("one.rhai", half),
+                ("two.rhai", half),
+                (
+                    "half.rhai",
+                    r#"import "one.rhai"; server("ns1.example.com"); zone("example.com", "k");"#,
+                ),
+                ("all.rhai", r#"import "half.rhai"; import "two.rhai";"#),
+            ],
+        );
+        assert_eq!(tree.domains("half.rhai"), ["example.com"]);
+        let error = tree.error("all.rhai");
+        assert!(error.contains("Too many operations"), "{error}");
     }
 }

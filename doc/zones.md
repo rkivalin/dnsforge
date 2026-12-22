@@ -426,9 +426,21 @@ import "example.com.rhai";
 import "example.net.rhai";
 ```
 
-A path in `import` is taken from the folder of the file that dnsforge was
-given, for the imports of imported files too, whatever the current
-directory is. So a zone file and the files it imports are best kept in one
-folder. The name of the file is written in full, with `.rhai`, which
-dnsforge puts in place of anything after the last dot: `import
-"example.com"` would look for `example.rhai`.
+A path in `import` is taken from the folder of the file that the `import`
+is in, whatever the current directory is and whichever file dnsforge was
+given. So a file finds what it imports whether it is run itself or imported
+from another folder:
+
+```rhai
+// all.rhai
+import "zones/example.com.rhai";
+```
+
+```rhai
+// zones/example.com.rhai
+import "../common.rhai" as common;
+```
+
+A file that several others import runs once. The name of the file is
+written in full, with `.rhai`, which dnsforge puts in place of anything
+after the last dot: `import "example.com"` would look for `example.rhai`.

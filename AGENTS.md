@@ -38,11 +38,13 @@ and changes with it, as [The reference](#the-reference) says.
   `dns/update.rs`, one zone after the other. `check` runs the files and
   connects to nothing.
 - `script/mod.rs` runs a zone file in a Rhai engine with the limits that
-  `doc/zones.md` gives, such as 100 000 operations, and resolves an
-  `import` from the folder of the file. `script/builtins.rs` has
-  `FUNCTIONS`, the table of the functions that a script may call besides
-  Rhai's own, each with its signatures, its description and the closure
-  that registers it: the engine gets what the table has and nothing else.
+  `doc/zones.md` gives, such as 100 000 operations. `script/imports.rs`
+  resolves an `import` from the folder of the file that it is in, runs each
+  file once, and names a file that isn't there by the path that it looked
+  for. `script/builtins.rs` has `FUNCTIONS`, the table of the functions
+  that a script may call besides Rhai's own, each with its signatures, its
+  description and the closure that registers it: the engine gets what the
+  table has and nothing else.
   Its `ScriptState` collects the zones: `server()` sets the server of the
   zones that follow, `zone()` starts one with a TTL of 3600, and each
   record goes to the last zone.
@@ -139,9 +141,9 @@ cargo test --locked
   (`dns/record.rs`), the names in the data of the records that the
   functions of a script add (`script/builtins.rs`), the encryption of the
   keystore, with a blob that older crates encrypted and that a keystore on
-  disk may still hold (`keystore.rs`), `import` from the folder of a zone file, which writes
-  files in the temporary directory (`script/mod.rs`), `--version`, and the
-  reference.
+  disk may still hold (`keystore.rs`), `import` from the folder of the file
+  that it is in, which writes files in the temporary directory
+  (`script/mod.rs`), `--version`, and the reference.
 - `tests/exit_codes.rs` runs the binary and checks each exit code of
   "Exit codes" in `doc/running.md`, with what goes to the standard output
   and the standard error: `check`, `apply` with and without `--dry-run`,
@@ -183,8 +185,9 @@ the reference pages of the docs on kivalin.dev. Three places make it:
   `running.md#the-environment` and `zones.md`.
 - `FUNCTIONS` in `src/script/builtins.rs` is the one table that the
   functions of a script are registered from and described by. rhai's
-  `internals` feature, among the dev-dependencies, lets the tests list
-  what an engine has.
+  `internals` feature lets the tests list what an engine has, and lets
+  `script/imports.rs` run an import in the state of the script, so that it
+  counts towards the script's limits.
 
 `DNSFORGE_UPDATE_REFERENCE=1 cargo test reference` writes
 `doc/reference.json` again, and runs the other tests of `reference.rs` and

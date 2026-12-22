@@ -34,7 +34,7 @@ with `script error in` and the name of the file.
 | `Runtime error: invalid base64 OPENPGPKEY data: …` | The key of `openpgpkey()` isn't base64. |
 | `Too many operations` | The script ran 100 000 operations, as a loop that never ends does. |
 | `Cannot open script file '…': No such file or directory (os error 2)` | The path of a zone file is wrong. |
-| `Module not found: …` | An `import` names a file that isn't there. Its path is taken from the folder of the file that dnsforge was given, and is written with `.rhai` ([Modules](zones.md#modules)). |
+| `Module not found: …` | An `import` names a file that isn't there. The message has the path that dnsforge looked for: the one in the `import`, taken from the folder of the file that the `import` is in, with `.rhai` in place of anything after the last dot ([Modules](zones.md#modules)). The lines after it name the files that led there. |
 
 ## TSIG keys
 

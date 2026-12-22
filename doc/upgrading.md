@@ -67,6 +67,14 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   --dry-run` and compare the SOA record that it deletes, the server's, with
   the one that it adds. Where the server's is right, write `soa()` like it
   or leave `soa()` out ([The SOA record](zones.md#the-soa-record)).
+- **An `import` in an imported file is taken from that file's folder.** 0.x
+  took it from the folder of the file that dnsforge was given. Where zone
+  files are in more than one folder, write the path of each `import` from
+  the folder of the file that it is in: in `zones/example.com.rhai`,
+  `import "../common.rhai"` for a `common.rhai` one folder up, where 0.x
+  needed `import "common.rhai"` when a file in that folder imported it.
+  `dnsforge check` fails at a path that leads to no file. Zone files that
+  are all in one folder need no change ([Modules](zones.md#modules)).
 - **`dnsforge --version` prints the version**, which 0.x had no option for.
 
 The keystore of 0.x needs no change, and a zone file only what the list
@@ -78,4 +86,5 @@ A relative path in an `import` of a zone file is taken from the folder of
 the zone file that dnsforge was given, where 0.3.0 and earlier took it
 from the current directory. A zone file whose imports only worked when
 dnsforge ran from a certain directory needs its paths written from its own
-folder ([Modules](zones.md#modules)).
+folder, and an imported file from its own as of 1.x
+([Modules](zones.md#modules)).
