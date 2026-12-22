@@ -504,6 +504,31 @@ fn key_add_without_a_password_needs_no_terminal() {
 }
 
 #[test]
+fn key_add_takes_a_name_without_quotes_and_signs_with_it() {
+    let sandbox = Sandbox::new("key-unquoted");
+    let file = key_file().replace("\"example-key\"", "example-key");
+    let output = sandbox.run(0, &["key", "add", "--no-password"], &file);
+    assert_eq!(output.stderr, "Imported key 'example-key' (hmac-sha256)\n");
+
+    sandbox.add_zone(start_server(), "192.0.2.10");
+    let output = sandbox.run(0, &["apply", "--dry-run", "example.com.rhai"], "");
+    assert_eq!(output.stdout, "No changes.\n");
+}
+
+#[test]
+fn key_add_of_a_secret_that_is_not_base64_exits_with_1_and_shows_nothing_of_it() {
+    let sandbox = Sandbox::new("key-secret");
+    let file = key_file().replace(SECRET_BASE64, "!!!!");
+    let output = sandbox.run(1, &["key", "add", "--no-password"], &file);
+    assert_eq!(output.stdout, "");
+    assert_eq!(
+        output.stderr,
+        "Error: key error: invalid base64 in key secret\n"
+    );
+    assert!(!sandbox.keystore().exists());
+}
+
+#[test]
 fn key_add_and_key_remove_keep_the_other_lines_of_the_keystore() {
     let sandbox = Sandbox::new("key-comments");
     let [first, second, added] = ["example-net", "internal-key", "external-key"].map(key_line);

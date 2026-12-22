@@ -405,55 +405,114 @@ struct ParsedBindKey {
     secret: Vec<u8>,
 }
 
-/// Parse a BIND-format TSIG key file.
+/// Parse the key clause of a BIND key file, or the last one of several.
 fn parse_bind_key(content: &str) -> Result<ParsedBindKey> {
-    let mut name = None;
-    let mut algorithm = None;
-    let mut secret = None;
+    let missing = |what: &str| Error::Key(format!("missing {what} in BIND key file"));
 
-    for line in content.lines() {
-        let line = line.trim();
+    let tokens = bind_tokens(content);
+    let start = tokens
+        .windows(3)
+        .rposition(|t| t[0].is("key") && t[1].value().is_some() && t[2].is("{"))
+        .ok_or_else(|| missing("key name"))?;
+    let clause = tokens[start + 3..]
+        .split(|t| t.is("}"))
+        .next()
+        .unwrap_or_default();
+    let setting = |name: &str| {
+        clause
+            .windows(2)
+            .rfind(|t| t[0].is(name))
+            .and_then(|t| t[1].value())
+    };
 
-        if let Some(rest) = line.strip_prefix("key") {
-            let rest = rest.trim().trim_start_matches('"');
-            if let Some(n) = rest.split('"').next() {
-                name = Some(n.to_string());
-            }
-        }
-
-        if let Some(rest) = line.strip_prefix("algorithm") {
-            let alg = rest.trim().trim_end_matches(';').trim();
-            algorithm = Some(alg.to_string());
-        }
-
-        if let Some(rest) = line.strip_prefix("secret") {
-            let sec = rest
-                .trim()
-                .trim_matches('"')
-                .trim_end_matches(';')
-                .trim()
-                .trim_matches('"');
-            if !sec.is_empty() {
-                secret = Some(sec.to_string());
-            }
-        }
+    let algorithm = setting("algorithm").ok_or_else(|| missing("algorithm"))?;
+    let secret: String = setting("secret")
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect();
+    if secret.is_empty() {
+        return Err(missing("secret"));
     }
 
-    let name = name.ok_or_else(|| Error::Key("missing key name in BIND key file".to_string()))?;
-    let algorithm =
-        algorithm.ok_or_else(|| Error::Key("missing algorithm in BIND key file".to_string()))?;
-    let secret_b64 =
-        secret.ok_or_else(|| Error::Key("missing secret in BIND key file".to_string()))?;
-
-    let secret_bytes = BASE64
-        .decode(&secret_b64)
-        .map_err(|e| Error::Key(format!("invalid base64 in key secret: {e}")))?;
-
     Ok(ParsedBindKey {
-        tsig_name: name,
-        algorithm,
-        secret: secret_bytes,
+        tsig_name: tokens[start + 1].text.clone(),
+        algorithm: algorithm.to_string(),
+        // The decoder's error has a byte of the secret
+        secret: BASE64
+            .decode(secret)
+            .map_err(|_| Error::Key("invalid base64 in key secret".to_string()))?,
     })
+}
+
+/// A word, a string or a sign of a BIND configuration.
+struct BindToken {
+    text: String,
+    quoted: bool,
+}
+
+impl BindToken {
+    /// Whether the token is that keyword or sign.
+    fn is(&self, word: &str) -> bool {
+        !self.quoted && self.text.eq_ignore_ascii_case(word)
+    }
+
+    /// The text of a word or a string, or none for a sign.
+    fn value(&self) -> Option<&str> {
+        let sign = ["{", "}", ";"].iter().any(|sign| self.is(sign));
+        (!sign).then_some(&self.text)
+    }
+}
+
+/// Split a BIND configuration into its tokens, without its comments.
+///
+/// A secret without quotes keeps its slashes, where BIND asks for quotes: two
+/// of them would otherwise begin a comment and cut the secret short.
+fn bind_tokens(content: &str) -> Vec<BindToken> {
+    let mut tokens: Vec<BindToken> = Vec::new();
+    let mut rest = content.trim_start();
+    while !rest.is_empty() {
+        if rest.starts_with('#') || rest.starts_with("//") {
+            rest = rest.split_once('\n').map_or("", |(_, after)| after);
+        } else if let Some(comment) = rest.strip_prefix("/*") {
+            rest = comment.split_once("*/").map_or("", |(_, after)| after);
+        } else if let Some(string) = rest.strip_prefix('"') {
+            let (text, after) = split_string(string);
+            tokens.push(BindToken {
+                text: text.replace("\\\"", "\""),
+                quoted: true,
+            });
+            rest = after;
+        } else {
+            let in_secret = tokens.last().is_some_and(|t| t.is("secret"));
+            let end = rest
+                .char_indices()
+                .find(|&(at, c)| {
+                    c.is_whitespace()
+                        || matches!(c, '{' | '}' | ';' | '"' | '#')
+                        || rest[at..].starts_with("/*")
+                        || (rest[at..].starts_with("//") && !in_secret)
+                })
+                .map_or(rest.len(), |(at, _)| at);
+            // A sign is a token of one character
+            let (text, after) = rest.split_at(end.max(1));
+            tokens.push(BindToken {
+                text: text.to_string(),
+                quoted: false,
+            });
+            rest = after;
+        }
+        rest = rest.trim_start();
+    }
+    tokens
+}
+
+/// Split what follows the opening quote of a string at its closing one, which
+/// has no backslash before it, or an even number of them.
+fn split_string(rest: &str) -> (&str, &str) {
+    rest.match_indices('"')
+        .map(|(at, _)| (&rest[..at], &rest[at + 1..]))
+        .find(|(text, _)| (text.len() - text.trim_end_matches('\\').len()) % 2 == 0)
+        .unwrap_or((rest, ""))
 }
 
 // -- Encryption --
@@ -551,6 +610,98 @@ mod tests {
         assert_eq!(new, "600", "the mode of a new file");
         assert_eq!(in_place_of_another, "600", "the mode after a leftover");
         assert!(content.is_empty(), "the file kept what the leftover had");
+    }
+
+    #[test]
+    fn reads_a_key_file_in_each_form_that_bind_takes() {
+        for file in [
+            "key \"example-key\" {\n\talgorithm hmac-sha256;\n\tsecret \"SECRET\";\n};\n",
+            "key \"example-key\" {\r\n\talgorithm hmac-sha256;\r\n\tsecret \"SECRET\";\r\n};\r\n",
+            "key example-key {\n\talgorithm hmac-sha256;\n\tsecret \"SECRET\";\n};\n",
+            "key example-key { algorithm \"hmac-sha256\"; secret SECRET; };",
+            "key example-key{secret SECRET;algorithm hmac-sha256;};",
+            "KEY\n\"example-key\"\n{\nAlgorithm\nhmac-sha256\n;\nSECRET\n\"SECRET\"\n;\n}\n;\n",
+            "# key \"a\" {\nkey \"example-key\" { # key b {\nalgorithm hmac-sha256; # c\n\
+             secret \"SECRET\"; # secret d;\n};\n",
+            "// key \"a\" {\nkey example-key//b\n{ // key b {\nalgorithm hmac-sha256;// c\n\
+             secret \"SECRET\"// c\n; // secret d;\n};\n",
+            "/* key a {\nsecret d; */ key /* b */ example-key /* { */ {\nalgorithm hmac-sha256;\n\
+             /* algorithm c; \" */ secret /**/ \"SECRET\"; };",
+            "key \"example-key\" { algorithm hmac-sha256; secret \" c2Vj//8g\n\tb2Yg YW4= \"; };",
+            "options { key-directory \"/a\"; version \"\\\"}\"; };\nkey example-key {\n\
+             algorithm hmac-sha256;\nsecret \"SECRET\";\n};\nserver 192.0.2.53 {\n\
+             keys { internal-key; };\n};\nzone \"example.com\" {\nallow-transfer {\n\
+             key internal-key;\n};\n};\n",
+        ] {
+            let file = file.replace("\"SECRET\"", "\"c2Vj//8gb2YgYW4=\"");
+            let file = file.replace("secret SECRET", "secret c2Vj//8gb2YgYW4=");
+            let key = parse_bind_key(&file).unwrap_or_else(|e| panic!("{file}\n{e}"));
+            assert_eq!(key.tsig_name, "example-key", "{file}");
+            assert_eq!(key.algorithm, "hmac-sha256", "{file}");
+            assert_eq!(BASE64.encode(key.secret), "c2Vj//8gb2YgYW4=", "{file}");
+        }
+    }
+
+    #[test]
+    fn names_what_a_key_file_lacks() {
+        for (file, lacks) in [
+            ("", "key name"),
+            ("key example-key;", "key name"),
+            ("keys { example-key; };", "key name"),
+            (
+                "key { algorithm hmac-sha256; secret \"YQ==\"; };",
+                "key name",
+            ),
+            ("key example-key { secret \"YQ==\"; };", "algorithm"),
+            (
+                "key example-key { algorithm; secret \"YQ==\"; };",
+                "algorithm",
+            ),
+            ("key example-key { algorithm hmac-sha256; };", "secret"),
+            (
+                "key example-key { algorithm hmac-sha256; secret; };",
+                "secret",
+            ),
+            (
+                "key example-key { algorithm hmac-sha256; secret \"\"; };",
+                "secret",
+            ),
+            (
+                "key internal-key { algorithm hmac-sha256; secret \"YQ==\"; };\n\
+                 key example-key { algorithm hmac-sha256; };",
+                "secret",
+            ),
+        ] {
+            let Err(error) = parse_bind_key(file) else {
+                panic!("{file} was read as a key");
+            };
+            let expected = format!("key error: missing {lacks} in BIND key file");
+            assert_eq!(error.to_string(), expected, "{file}");
+        }
+    }
+
+    #[test]
+    fn says_that_the_secret_of_a_key_file_is_not_base64_and_nothing_of_it() {
+        for secret in [
+            "!c2VjcmV0",
+            "c2VjcmV0IQ",
+            "c2VjcmV0IR==",
+            "c2VjcmV0*IQ=",
+            "a",
+        ] {
+            for secret in [secret.to_string(), format!("\"{secret}\"")] {
+                let file =
+                    format!("key example-key {{ algorithm hmac-sha256; secret {secret}; }};");
+                let Err(error) = parse_bind_key(&file) else {
+                    panic!("{file} was read as a key");
+                };
+                assert_eq!(
+                    error.to_string(),
+                    "key error: invalid base64 in key secret",
+                    "{file}"
+                );
+            }
+        }
     }
 
     #[test]

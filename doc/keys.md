@@ -43,9 +43,11 @@ cat example-key.key | dnsforge key add
 The password always comes from the terminal, so `key add` needs one unless
 it has `--no-password` ([Without a prompt](#without-a-prompt)).
 
-The key file has one key, with `key`, `algorithm` and `secret` each on a
-line of its own, as `tsig-keygen` writes them. dnsforge stores a key with
-any algorithm, but signs only with `hmac-sha256`, `hmac-sha384` and
+The key file has one `key` clause, in any form that BIND takes: the name,
+the algorithm and the secret in quotes or without them, on one line or on
+several, in either order, and with comments. dnsforge skips the other
+statements of the file, and doesn't follow an `include`. It stores a key
+with any algorithm, but signs only with `hmac-sha256`, `hmac-sha384` and
 `hmac-sha512`, and stops at the first use of a key with another.
 
 A name that the keystore already has is refused. To replace a key, remove

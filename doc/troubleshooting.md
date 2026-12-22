@@ -52,8 +52,8 @@ with `script error in` and the name of the file.
 | `key error: key '…' already exists` | `key add` found the name in the keystore. Remove the key first, or store the new one under another with `--name`. |
 | `key error: the keystore can't hold the key '…' (tsig: …, …): …` | The name that `--name` gives, or the name or the algorithm of the key file, is empty or has a character that a line of the keystore has no place for, such as a colon. Give the key another name with `--name`. |
 | `key error: passwords do not match` | The two passwords that `key add` asked for differ. Nothing is stored. |
-| `key error: missing key name in BIND key file` | The key file isn't one key in BIND's format, with `key`, `algorithm` and `secret` each on a line of its own. The same with `missing algorithm` or `missing secret`. |
-| `key error: invalid base64 in key secret: …` | The secret of the key file isn't base64. |
+| `key error: missing key name in BIND key file` | The key file has no `key` clause in BIND's format, as in `key "example-key" { algorithm …; secret …; };` ([Adding a key](keys.md#adding-a-key)). The same with `missing algorithm` or `missing secret`. |
+| `key error: invalid base64 in key secret` | The secret of the key file isn't base64. The message shows nothing of it. |
 | `key error: failed to read key file '…': No such file or directory (os error 2)` | The key file that `key add` names isn't there. The same with `Permission denied` for one that the user may not read. |
 | `DNS error: unsupported TSIG algorithm: …` | The key is for an algorithm that dnsforge doesn't sign with, such as `hmac-md5`. Make a key for `hmac-sha256` ([The TSIG key](server.md#the-tsig-key)). |
 | `key error: …/keys.txt:…: invalid format (expected name:tsig-name:algorithm:encryption:data)` | The line of that number in the keystore has too few fields ([The format of the keystore](keys.md#the-format-of-the-keystore)). `apply` and the `key` commands stop there until the line is corrected or taken out. |
