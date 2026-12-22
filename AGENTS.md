@@ -57,11 +57,13 @@ and changes with it, as [The reference](#the-reference) says.
   hickory's own text of a name takes fewer characters and has octal escapes:
   it serves the issuer of a CAA record and the name of a TSIG key alone.
 - `dns/record.rs` has the record that dnsforge compares: its name, hickory's
-  `Name`, which is absolute, in lower case for a record of a script, and
-  compared without regard to case, its TTL, its type and hickory's data, and
-  the types that dnsforge leaves alone: those of DNSSEC, and those that
-  hickory doesn't know. A test of the case of a name compares the bytes of
-  its labels or its text, as two `Name` in different cases are equal.
+  `Name`, which is absolute, has the case that the script or the server gives
+  it, and is compared without regard to case, its TTL, its type and hickory's
+  data, and the types that dnsforge leaves alone: those of DNSSEC, and those
+  that hickory doesn't know. hickory writes the target of an SRV record to
+  the wire in lower case, and those of the other records as they are. A
+  test of the case of a name compares the bytes of its labels or its text,
+  as two `Name` in different cases are equal.
   `diff.rs` compares records whole, TTL included, never deletes what a
   `keep()` rule names, one type of a name or every type, and compares the
   SOA record without its serial, sending a changed one with the server's

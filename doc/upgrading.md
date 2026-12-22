@@ -103,6 +103,11 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   `0/25` where it showed `0\/25`. Correct a name with such a number in the
   zone files, and a script that looks for one in the output
   ([Names](zones.md#names)).
+- **The name of a record is added in the case that the script has.** 0.x
+  sent it in lower case. Nothing changes for a record that the server has:
+  dnsforge compares names without regard to case. Write a name in lower
+  case, the zone's in `zone()` too, where the server should have it so when
+  dnsforge adds a record ([Names](zones.md#names)).
 - **`caa()` refuses an empty value and `"."`**, which 0.x sent to the
   server as they are. Write `";"`, which 0.x refused, where no certificate
   authority may issue: `caa("@", "issue", ";")`. The next `apply` replaces

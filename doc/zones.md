@@ -65,8 +65,7 @@ strings 1 000 000 bytes. A chain of imports may have 32 files
 The first argument of a record is its name, relative to the zone: `www` in
 `example.com` is `www.example.com.`, `@` is the zone itself, and `*.apps`
 is a wildcard. A name that ends with a dot is taken as it is, as in
-`"www.example.com."`. Upper case becomes lower case, and a record that the
-server has under the same name in another case is no change.
+`"www.example.com."`.
 
 A name that a record points to, the target of an NS, CNAME, MX or SRV
 record and the names of the SOA record, is taken as it is written, never
@@ -105,6 +104,20 @@ and an empty label, as in `"www..lab"`. A server may refuse more: by
 default, BIND takes no `/` or `_` in the name of an A, AAAA or MX record,
 nor in the name of the host that an MX, NS or SRV record points to
 ([An update that BIND refuses](troubleshooting.md#an-update-that-bind-refuses)).
+
+The case of a name makes no difference in the DNS, and none when dnsforge
+compares: a record that the server has as `WWW.example.com.` is the `www` of
+the script, no change, and stays as the server has it. The same goes for a
+keep rule, and for a name that a record points to. A record that dnsforge
+adds gets the case that the script has, `"WWW"` in the zone `"Example.com"`
+as `WWW.Example.com.`, but the target of an SRV record is always sent in
+lower case, though the changes show it as it is written.
+
+To change the case of a name that the server has, take its records out of
+the script and apply, then put them back in the new case and apply again. In
+between, the server doesn't have them. Which case it keeps is the server's
+matter: BIND has one for the records of a name and type together, that of
+the record added last.
 
 An internationalized name is written in its punycode form, as the DNS has
 it: `"xn--bcher-kva"` for `bücher`. That goes for the zone, the names of its

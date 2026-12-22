@@ -47,7 +47,7 @@ impl ScriptState {
         let ttl = self.ttl;
         let zone = self.current_zone_mut()?;
         zone.records.push(Record {
-            name: name::parse_in_zone(name, &zone.name)?.to_lowercase(),
+            name: name::parse_in_zone(name, &zone.name)?,
             ttl,
             rtype,
             rdata,
@@ -624,6 +624,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::diff::compute_changes;
+    use crate::dns::record::format_rdata;
 
     /// The name of the function that `signature` calls and the number of its
     /// arguments, as in `zone` and 2 for `zone(domain, key_name)`.
@@ -809,6 +810,55 @@ pub(crate) mod tests {
         assert_eq!(labels(mailbox), [&b"first.last"[..], b"example", b"com"]);
         let kept = &zone.keeps[0].name;
         assert_eq!(labels(kept), [&b"a b"[..], b"example", b"com"]);
+    }
+
+    #[test]
+    fn keeps_the_case_of_a_name_and_of_its_zone_as_the_script_writes_them() {
+        let state = SharedState::default();
+        let mut engine = Engine::new();
+        register_builtins(&mut engine, state.clone());
+        engine
+            .run(
+                r#"server("192.0.2.53"); zone("Example.com", "example-key");
+                   a("WWW", "192.0.2.10"); a("@", "192.0.2.10"); a("Mail.EXAMPLE.com.", "192.0.2.10");
+                   keep("Lab", "TXT");"#,
+            )
+            .unwrap();
+        let zone = state.take().into_zones().remove(0);
+        let expected = [
+            &[&b"WWW"[..], b"Example", b"com"][..],
+            &[b"Example", b"com"],
+            &[b"Mail", b"EXAMPLE", b"com"],
+        ];
+        for (record, expected) in zone.records.iter().zip(expected) {
+            assert_eq!(labels(&record.name), expected);
+        }
+        assert_eq!(labels(&zone.name), [&b"Example"[..], b"com"]);
+        assert_eq!(
+            labels(&zone.keeps[0].name),
+            [&b"Lab"[..], b"Example", b"com"]
+        );
+    }
+
+    #[test]
+    fn sends_the_case_of_a_target_but_for_that_of_an_srv_record() {
+        for (call, sent) in [
+            (r#"cname("www", "Web.Example.net.")"#, "Web.Example.net."),
+            (r#"mx("@", 10, "Mx.Example.net.")"#, "10 Mx.Example.net."),
+            (r#"ns("Ns1.Example.net.")"#, "Ns1.Example.net."),
+            (
+                r#"soa("Ns1.Example.net.", "Admin.Example.net.", #{})"#,
+                "Ns1.Example.net. Admin.Example.net. 0 43200 7200 1209600 3600",
+            ),
+            // hickory writes this one in lower case, as doc/zones.md says.
+            (
+                r#"srv("_sip._tcp", 1, 2, 3, "Sip.Example.net.")"#,
+                "1 2 3 sip.example.net.",
+            ),
+        ] {
+            let record = from_server(&records(call)[0]);
+            assert_eq!(format_rdata(&record.rdata), sent, "{call}");
+        }
     }
 
     #[test]
