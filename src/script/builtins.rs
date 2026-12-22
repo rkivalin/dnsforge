@@ -100,6 +100,14 @@ fn parse_name(s: &str) -> std::result::Result<Name, Box<EvalAltResult>> {
     Ok(name)
 }
 
+/// Parses the domain of a CAA issuer, whose value has no final dot (RFC 8659,
+/// section 4.2).
+fn parse_issuer(s: &str) -> std::result::Result<Name, Box<EvalAltResult>> {
+    let mut issuer = parse_name(s)?;
+    issuer.set_fqdn(s == ".");
+    Ok(issuer)
+}
+
 /// A function that a zone script may call, with what the reference of
 /// dnsforge says of it.
 #[cfg_attr(
@@ -388,8 +396,7 @@ pub const FUNCTIONS: &[Function] = &[
                       tag: &str,
                       value: &str|
                       -> std::result::Result<(), Box<EvalAltResult>> {
-                    let mut issuer = parse_name(value)?;
-                    issuer.set_fqdn(value.ends_with('.'));
+                    let issuer = parse_issuer(value)?;
                     let caa = match tag {
                         "issue" => CAA::new_issue(false, Some(issuer), vec![]),
                         "issuewild" => CAA::new_issuewild(false, Some(issuer), vec![]),
@@ -653,6 +660,31 @@ pub(crate) mod tests {
                     "{calls} differs from {with} on the server: {changes:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn writes_the_issuer_of_a_caa_record_without_a_final_dot() {
+        for tag in ["issue", "issuewild"] {
+            let with = records(&format!(r#"caa("@", "{tag}", "ca.example.net.")"#));
+            let without = records(&format!(r#"caa("@", "{tag}", "ca.example.net")"#));
+            assert_eq!(with, without);
+            let RData::CAA(caa) = &with[0].rdata else {
+                panic!("expected a CAA record: {with:?}");
+            };
+            assert_eq!(caa.raw_value(), b"ca.example.net");
+            assert_eq!(with, [from_server(&with[0])]);
+        }
+    }
+
+    #[test]
+    fn refuses_a_target_and_an_issuer_that_are_not_names() {
+        for parse in [parse_name, parse_issuer] {
+            let error = parse("ca..example.net").unwrap_err().to_string();
+            assert!(
+                error.contains("invalid DNS name 'ca..example.net'"),
+                "{error}"
+            );
         }
     }
 

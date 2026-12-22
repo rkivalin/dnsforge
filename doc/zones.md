@@ -200,10 +200,10 @@ caa("@", "issuewild", "ca.example.net");
 ```
 
 The tag is `issue` or `issuewild`, and the value is the domain of the
-certificate authority, as it documents it, without a dot at its end: a
-value that ends with a dot reaches the server with the dot, as another
-value. dnsforge writes no parameters after the domain, no flags, and no
-other tags, such as `iodef`.
+certificate authority, as it documents it. The record holds the domain
+without a dot at its end, as RFC 8659 has it, even when the script writes
+one. dnsforge writes no parameters after the domain, no flags, and no other
+tags, such as `iodef`.
 
 ### OpenPGP keys
 
