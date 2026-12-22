@@ -169,11 +169,24 @@ fn parse_issuer(s: &str) -> std::result::Result<Option<Name>, Box<EvalAltResult>
     }
 }
 
-/// Parses a record type, such as `TXT`, in upper or lower case.
+/// Parses the type of a keep rule, in upper or lower case: a record type, such
+/// as `TXT`, or `ANY` for every type.
+///
+/// It refuses `*`, which is a label in the name of the rule, and the types that
+/// no record of a zone has: those of a question or of a message (RFC 6895,
+/// section 3.1).
 fn parse_type(s: &str) -> std::result::Result<RecordType, Box<EvalAltResult>> {
-    s.to_ascii_uppercase()
-        .parse()
-        .map_err(|_| format!("unknown record type '{s}'").into())
+    use RecordType::{AXFR, IXFR, OPT, TSIG, ZERO};
+
+    if s == "*" {
+        return Err("unknown record type '*'; use 'ANY' to keep every type".into());
+    }
+    match s.to_ascii_uppercase().parse() {
+        Ok(AXFR | IXFR | OPT | TSIG | ZERO) | Err(_) => {
+            Err(format!("unknown record type '{s}'").into())
+        }
+        Ok(rtype) => Ok(rtype),
+    }
 }
 
 /// A function that a zone script may call, with what the reference of
@@ -552,8 +565,9 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "keep",
         signatures: &["keep(name, rtype)"],
-        description: "Keeps the records of `name` of the type `rtype`, such as `\"TXT\"`, \
-                      which something else manages: dnsforge never deletes them.",
+        description: "Keeps the records of `name` that something else manages: dnsforge \
+                      never deletes those of the type `rtype`, such as `\"TXT\"`, or of \
+                      every type with `\"ANY\"`.",
         returns: None,
         register: |f| {
             let st = f.state();
@@ -684,8 +698,8 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// The records that `calls` add to the zone `example.com`.
-    fn records(calls: &str) -> Vec<Record> {
+    /// The zone `example.com` that `calls` describe.
+    fn zone(calls: &str) -> ZoneDefinition {
         let state = SharedState::default();
         let mut engine = Engine::new();
         register_builtins(&mut engine, state.clone());
@@ -694,7 +708,12 @@ pub(crate) mod tests {
                 r#"server("192.0.2.53"); zone("example.com", "example-key"); {calls}"#
             ))
             .unwrap_or_else(|e| panic!("{calls}: {e}"));
-        state.take().into_zones().remove(0).records
+        state.take().into_zones().remove(0)
+    }
+
+    /// The records that `calls` add to the zone `example.com`.
+    fn records(calls: &str) -> Vec<Record> {
+        zone(calls).records
     }
 
     /// `record` as a zone transfer gives it: its data written to the wire and
@@ -858,6 +877,9 @@ pub(crate) mod tests {
             ("txt", RecordType::TXT),
             ("Tlsa", RecordType::TLSA),
             ("a", RecordType::A),
+            ("ANY", RecordType::ANY),
+            ("any", RecordType::ANY),
+            ("RRSIG", RecordType::RRSIG),
         ] {
             assert_eq!(parse_type(written).unwrap(), rtype, "{written}");
         }
@@ -868,6 +890,63 @@ pub(crate) mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn refuses_the_types_that_no_record_of_a_zone_has_and_takes_every_other() {
+        let refused: Vec<String> = (0..=u16::MAX)
+            .map(RecordType::from)
+            .filter(|rtype| !matches!(rtype, RecordType::Unknown(_)))
+            .map(|rtype| rtype.to_string())
+            .filter(|name| parse_type(name).is_err())
+            .collect();
+        assert_eq!(refused, ["ZERO", "OPT", "TSIG", "IXFR", "AXFR"]);
+    }
+
+    #[test]
+    fn refuses_a_type_of_a_keep_rule_at_its_line_and_says_how_to_keep_every_type() {
+        for (written, message) in [
+            (
+                "*",
+                "unknown record type '*'; use 'ANY' to keep every type (",
+            ),
+            ("AXFR", "unknown record type 'AXFR' ("),
+            ("axfr", "unknown record type 'axfr' ("),
+            ("IXFR", "unknown record type 'IXFR' ("),
+            ("OPT", "unknown record type 'OPT' ("),
+            ("TSIG", "unknown record type 'TSIG' ("),
+        ] {
+            let mut engine = Engine::new();
+            register_builtins(&mut engine, SharedState::default());
+            let error = engine
+                .run(&format!(
+                    "server(\"192.0.2.53\");\nzone(\"example.com\", \"example-key\");\n\
+                     keep(\"lab\", \"{written}\");"
+                ))
+                .expect_err(written);
+            assert_eq!(error.position().line(), Some(3), "{written}: {error}");
+            let error = error.to_string();
+            assert!(error.contains(message), "{written}: {error}");
+        }
+    }
+
+    #[test]
+    fn keeps_what_the_server_has_at_a_name_and_adds_what_the_script_has() {
+        let server = records(
+            r#"a("lab", "192.0.2.10"); txt("lab", "text"); mx("lab", 10, "mail.example.com.");"#,
+        );
+        for calls in [
+            r#"keep("lab", "ANY");"#,
+            r#"keep("LAB", "any"); keep("lab", "TXT");"#,
+            r#"keep("lab.example.com.", "ANY"); txt("lab", "text");"#,
+        ] {
+            let script = zone(calls);
+            let changes = compute_changes(&script.records, &server, &script.keeps);
+            assert!(changes.is_empty(), "{calls}: {changes:?}");
+        }
+        let script = zone(r#"keep("lab", "ANY"); a("lab", "192.0.2.11");"#);
+        let changes = compute_changes(&script.records, &server, &script.keeps);
+        assert!(changes.len() == 1 && changes[0].is_add(), "{changes:?}");
     }
 
     #[test]

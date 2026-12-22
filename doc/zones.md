@@ -297,17 +297,28 @@ know.
 Some records are written by another tool, such as the TXT records of an
 ACME challenge or the TLSA records of a certificate manager. `keep(name,
 rtype)` keeps the records of that name and type: dnsforge never deletes
-them, though it still adds those that the script adds.
+them, though it still adds those that the script adds. With `"ANY"` for the
+type, it keeps the records of every type that the name has.
 
 ```rhai
 keep("_acme-challenge", "TXT");
 keep("_25._tcp.mail", "TLSA");
+keep("laptop", "ANY");
 ```
 
-The name is relative to the zone, as the name of a record is. The type is
-written as in `"TXT"`, in upper or lower case, and a rule keeps one name and
-one type: there are no wildcards. `dnsforge check` counts the keep rules of
-each zone.
+The type is written as in `"TXT"`, in upper or lower case. One that dnsforge
+doesn't know is an error, and so are `"*"` and a type that no record of a
+zone has, such as `"AXFR"`.
+
+The name is relative to the zone, as the name of a record is, and a rule
+keeps that name alone, not the names below it. A `*` in it is the label of a
+wildcard record: `keep("*.apps", "A")` keeps the A records of `*.apps`, and
+not those of `web.apps`. `keep("@", "ANY")` keeps the records of the zone
+itself, its NS records too, and `soa()` still changes the SOA record.
+
+Where the script has a record of a name and type that a rule keeps, and the
+server has another, `apply` adds the script's beside it. `dnsforge check`
+counts the keep rules of each zone.
 
 ## Variables and the environment
 

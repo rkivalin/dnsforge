@@ -314,6 +314,44 @@ fn check_of_a_misspelled_timer_exits_with_1_and_names_the_line() {
 }
 
 #[test]
+fn check_counts_a_keep_rule_for_every_type_as_one() {
+    let sandbox = Sandbox::new("check-keep");
+    let script = "server(\"192.0.2.53\");\nzone(\"example.com\", \"example-key\");\n\
+                  keep(\"lab\", \"ANY\");\nkeep(\"lab\", \"TXT\");\n";
+    fs::write(sandbox.root.join("example.com.rhai"), script).unwrap();
+    let output = sandbox.run(0, &["check", "example.com.rhai"], "");
+    assert_eq!(output.stdout, "");
+    assert_eq!(
+        output.stderr,
+        "example.com.rhai: 1 zone\n  example.com (example-key, 0 records, 2 keep rules)\n"
+    );
+}
+
+#[test]
+fn check_of_a_keep_rule_with_a_wrong_type_exits_with_1_and_names_the_line() {
+    let sandbox = Sandbox::new("check-keep-type");
+    for (rtype, message) in [
+        ("*", "unknown record type '*'; use 'ANY' to keep every type"),
+        ("AXFR", "unknown record type 'AXFR'"),
+    ] {
+        let script = format!(
+            "server(\"192.0.2.53\");\nzone(\"example.com\", \"example-key\");\n\
+             keep(\"lab\", \"{rtype}\");\n"
+        );
+        fs::write(sandbox.root.join("example.com.rhai"), script).unwrap();
+        let output = sandbox.run(1, &["check", "example.com.rhai"], "");
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            format!(
+                "Error: script error in example.com.rhai: Runtime error: {message} \
+                 (line 3, position 1)\n"
+            )
+        );
+    }
+}
+
+#[test]
 fn check_of_files_that_import_each_other_exits_with_1_and_names_them() {
     let sandbox = Sandbox::new("check-cycle");
     for (file, script) in [

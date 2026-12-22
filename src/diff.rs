@@ -5,7 +5,7 @@ use crate::dns::record::{Change, KeepRule, Record, is_filtered_type};
 
 /// Compute the changeset needed to go from `current` to `desired` records.
 ///
-/// Records matching `keeps` rules (name + type) are never deleted.
+/// Records matching `keeps` rules (name + type, or any type) are never deleted.
 /// DNSSEC infrastructure records are always skipped.
 /// SOA records are compared ignoring the serial number, and one that differs is
 /// added with the serial that follows the server's.
@@ -90,16 +90,16 @@ fn soa_fields_differ(desired: &Record, current: &Record) -> bool {
 
 /// Check if a record matches any keep rule.
 fn is_kept(record: &Record, keeps: &[KeepRule]) -> bool {
-    keeps
-        .iter()
-        .any(|k| record.name.eq_ignore_ascii_case(&k.name) && record.rtype == k.rtype)
+    keeps.iter().any(|k| {
+        record.name.eq_ignore_ascii_case(&k.name) && (k.rtype.is_any() || record.rtype == k.rtype)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use hickory_proto::rr::Name;
-    use hickory_proto::rr::rdata::{A, TXT};
+    use hickory_proto::rr::rdata::{A, MX, NS, TXT};
     use std::net::Ipv4Addr;
 
     fn a_rec(name: &str, ttl: u32, ip: &str) -> Record {
@@ -164,6 +164,133 @@ mod tests {
         }];
         let changes = compute_changes(&desired, &current, &keeps);
         assert!(changes.is_empty());
+    }
+
+    fn rec(name: &str, rdata: RData) -> Record {
+        Record {
+            name: name.to_string(),
+            ttl: 3600,
+            rtype: rdata.record_type(),
+            rdata,
+        }
+    }
+
+    fn ns_rec(name: &str, target: &str) -> Record {
+        rec(name, RData::NS(NS(Name::from_ascii(target).unwrap())))
+    }
+
+    fn keep(name: &str, rtype: RecordType) -> KeepRule {
+        KeepRule {
+            name: name.to_string(),
+            rtype,
+        }
+    }
+
+    /// An A, a TXT and an MX record of `name`.
+    fn three_types(name: &str) -> Vec<Record> {
+        let mail = Name::from_ascii("mail.example.com.").unwrap();
+        vec![
+            a_rec(name, 3600, "192.0.2.1"),
+            rec(name, RData::TXT(TXT::new(vec!["text".to_string()]))),
+            rec(name, RData::MX(MX::new(10, mail))),
+        ]
+    }
+
+    /// The changes as they are displayed, with `-` or `+` before each record.
+    fn shown(desired: &[Record], current: &[Record], keeps: &[KeepRule]) -> Vec<String> {
+        compute_changes(desired, current, keeps)
+            .iter()
+            .map(|change| match change {
+                Change::Add(record) => format!("+ {record}"),
+                Change::Delete(record) => format!("- {record}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn keeps_every_type_of_a_name_and_no_other_name() {
+        let mut current = three_types("lab.example.com.");
+        assert_eq!(shown(&[], &current, &[]).len(), 3);
+        current.push(a_rec("web.lab.example.com.", 3600, "192.0.2.2"));
+        current.push(a_rec("example.com.", 3600, "192.0.2.3"));
+        assert_eq!(
+            shown(&[], &current, &[keep("lab.example.com.", RecordType::ANY)]),
+            [
+                "- web.lab.example.com. 3600 IN A 192.0.2.2",
+                "- example.com. 3600 IN A 192.0.2.3",
+            ]
+        );
+    }
+
+    #[test]
+    fn adds_the_records_of_the_script_to_a_name_that_keeps_every_type() {
+        let current = three_types("lab.example.com.");
+        let desired = [
+            current[1].clone(),
+            a_rec("lab.example.com.", 3600, "192.0.2.4"),
+        ];
+        assert_eq!(
+            shown(
+                &desired,
+                &current,
+                &[keep("lab.example.com.", RecordType::ANY)]
+            ),
+            ["+ lab.example.com. 3600 IN A 192.0.2.4"]
+        );
+    }
+
+    #[test]
+    fn keeps_every_type_of_a_name_that_has_a_rule_for_one_type_too() {
+        let current = three_types("lab.example.com.");
+        let one = keep("lab.example.com.", RecordType::TXT);
+        let every = keep("lab.example.com.", RecordType::ANY);
+        assert_eq!(shown(&[], &current, std::slice::from_ref(&one)).len(), 2);
+        assert!(shown(&[], &current, &[one.clone(), every.clone()]).is_empty());
+        assert!(shown(&[], &current, &[every, one]).is_empty());
+    }
+
+    #[test]
+    fn keeps_the_name_servers_of_the_zone_with_every_type_and_still_changes_its_soa() {
+        let keeps = [keep("example.com.", RecordType::ANY)];
+        let current = [
+            soa_rec("example.com.", 3600, 7, 3600),
+            ns_rec("example.com.", "ns1.example.net."),
+            ns_rec("lab.example.com.", "ns1.example.net."),
+        ];
+        let deletion = "- lab.example.com. 3600 IN NS ns1.example.net.";
+        assert_eq!(shown(&[], &current, &keeps), [deletion]);
+
+        let desired = [
+            soa_rec("example.com.", 3600, 0, 7200),
+            ns_rec("example.com.", "ns2.example.net."),
+        ];
+        let soa = "example.com. 3600 IN SOA ns1.example.com. admin.example.com.";
+        assert_eq!(
+            shown(&desired, &current, &keeps),
+            [
+                &format!("- {soa} 7 3600 900 604800 3600"),
+                &format!("+ {soa} 8 3600 900 604800 7200"),
+                deletion,
+                "+ example.com. 3600 IN NS ns2.example.net.",
+            ]
+        );
+    }
+
+    #[test]
+    fn leaves_a_record_of_dnssec_alone_with_and_without_a_rule_for_its_name() {
+        let signature = Record {
+            rtype: RecordType::RRSIG,
+            ..a_rec("lab.example.com.", 3600, "192.0.2.1")
+        };
+        let mut current = three_types("lab.example.com.");
+        current.push(signature.clone());
+        for rtype in [RecordType::ANY, RecordType::RRSIG] {
+            let keeps = [keep("lab.example.com.", rtype)];
+            let changes = shown(&[], std::slice::from_ref(&signature), &keeps);
+            assert!(changes.is_empty(), "{rtype}: {changes:?}");
+        }
+        assert!(shown(&[], &current, &[keep("lab.example.com.", RecordType::ANY)]).is_empty());
+        assert_eq!(shown(&[], &current, &[]).len(), 3);
     }
 
     #[test]

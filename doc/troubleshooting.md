@@ -32,7 +32,8 @@ with `script error in` and the name of the file.
 | `Runtime error: invalid DNS name '…': write a label that isn't ASCII in its punycode form, …` | A name has letters outside ASCII. Write the label as the DNS has it, which begins with `xn--` ([Names](zones.md#names)). |
 | `Runtime error: unsupported CAA tag '…'; use 'issue' or 'issuewild'` | dnsforge writes no other CAA tags ([Certificate authorities](zones.md#certificate-authorities)). |
 | `Runtime error: invalid CAA value '…'; use the domain of a certificate authority, or ';' to allow none` | The value of `caa()` is empty or `"."`. Write `";"` where no certificate authority may issue ([Certificate authorities](zones.md#certificate-authorities)). |
-| `Runtime error: unknown record type '…'` | `keep()` takes the name of a record type that dnsforge knows, such as `"TXT"` ([Records that something else manages](zones.md#records-that-something-else-manages)). |
+| `Runtime error: unknown record type '*'; use 'ANY' to keep every type` | `keep()` takes `"ANY"`, not `"*"`, to keep the records of every type that a name has ([Records that something else manages](zones.md#records-that-something-else-manages)). |
+| `Runtime error: unknown record type '…'` | `keep()` takes the name of a record type that dnsforge knows, such as `"TXT"`, or `"ANY"` for every type, and refuses a type that no record of a zone has, such as `"AXFR"` ([Records that something else manages](zones.md#records-that-something-else-manages)). |
 | `Runtime error: unknown SOA parameter '…'; use 'refresh', 'retry', 'expire' or 'minimum'` | The map of `soa()` has a key that is none of its four timers, such as a misspelled one, one with an upper-case letter, or `serial`, which `soa()` doesn't take ([The SOA record](zones.md#the-soa-record)). |
 | `Runtime error: SOA parameter '…' must be an integer` | A timer of `soa()` is a string, such as `"1h"`, rather than a number of seconds. |
 | `Runtime error: invalid number … for '…' of …(); use 0 to …` | A number doesn't fit its field: a TTL or a timer of `soa()` is from 0 to 2147483647, and a priority, a weight or a port from 0 to 65535. The message names the argument, or the timer, and the function that has it ([Records](zones.md#records)). |
@@ -133,7 +134,9 @@ The server applied the update in a way that differs from the zone file:
   record has no others, and the zone itself, `@`, can't have one, as it has
   its SOA record. BIND keeps what the name had first, and logs `attempt to
   add CNAME alongside non-CNAME ignored`, or `attempt to add non-CNAME
-  alongside CNAME ignored`. Take one or the other out of the zone file.
+  alongside CNAME ignored`. Take one or the other out of the zone file. A
+  record that a keep rule keeps is there too: take the CNAME record out, or
+  the rule.
 - **An NS record of a wildcard.** BIND logs `attempt to add wildcard NS
   record ignored`.
 - **Two CNAME records for one name.** A name has one CNAME, and the server

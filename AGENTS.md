@@ -53,9 +53,10 @@ and changes with it, as [The reference](#the-reference) says.
   in lower case and ending with a dot, its TTL, its type and hickory's
   data, and the types that dnsforge leaves alone: those of DNSSEC, and
   those that hickory doesn't know. `diff.rs` compares records whole, TTL
-  included, never deletes what a `keep()` rule names, and compares the SOA
-  record without its serial, sending a changed one with the server's
-  serial plus one, as a server ignores one whose serial isn't greater.
+  included, never deletes what a `keep()` rule names, one type of a name or
+  every type, and compares the SOA record without its serial, sending a
+  changed one with the server's serial plus one, as a server ignores one
+  whose serial isn't greater.
 - `dns/axfr.rs` reads a zone over TCP, across as many messages as the
   server sends, up to the closing SOA record. `dns/update.rs` sends the
   changes of a zone as one update over TCP, with no prerequisite on what
@@ -146,9 +147,9 @@ cargo test --locked
   for each answer to one (`dns/update.rs`), the names and the TXT data of
   records (`dns/record.rs`), the names in the data of the records that the
   functions of a script add, the range of each number that they take, the
-  timers of `soa()`, the types that `keep()` takes and a `ttl()` before the
-  first `zone()` (`script/builtins.rs`), the encryption of the keystore,
-  with a blob that older crates encrypted and that a keystore on disk may
+  timers of `soa()`, the types that `keep()` takes and those that it
+  refuses, and a `ttl()` before the first `zone()` (`script/builtins.rs`),
+  the encryption of the keystore, with a blob that older crates encrypted and that a keystore on disk may
   still hold, the mode of its temporary file, the lines of it that can't be
   read, and the forms of BIND's key files (`keystore.rs`), `import` from
   the folder of the file that it is in and in a block, the limit of a chain

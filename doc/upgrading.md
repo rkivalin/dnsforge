@@ -111,6 +111,16 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   `dnsforge check` fails at such a key. Take it out to leave the record as
   it is, or write the timer's name right, which changes the record on the
   server at the next `apply` ([The SOA record](zones.md#the-soa-record)).
+- **`keep()` with `"ANY"` keeps the records of every type.** 0.x took it,
+  and the rule kept nothing. Records of its name that `apply` deleted now
+  stay on the server: run `dnsforge apply --dry-run` before the next
+  `apply`, and take the rule out where they should go ([Records that
+  something else manages](zones.md#records-that-something-else-manages)).
+- **`keep()` refuses `"*"` and the types that no record of a zone has**,
+  such as `"AXFR"` and `"TSIG"`. 0.x took them, and the rule kept nothing.
+  `dnsforge check` fails at such a rule. Write `"ANY"` to keep every type of
+  the name, or the type that the rule is for, or take the rule out to leave
+  the changes as they are.
 - **An `import` inside a block runs its file.** 0.x skipped one that
   nothing after it in the block used, without a word: `if … { import
   "example.net.rhai"; }` left out the zones of the file, and `apply` now

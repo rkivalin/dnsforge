@@ -95,7 +95,7 @@ fn format_svcb(svcb: &SVCB) -> String {
 pub struct KeepRule {
     /// Fully qualified name
     pub name: String,
-    /// Record type
+    /// Record type, or `ANY` for every type
     pub rtype: RecordType,
 }
 
