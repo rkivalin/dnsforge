@@ -556,6 +556,19 @@ fn line_that_cannot_be_read_exits_with_1_and_is_named_without_its_secret() {
 }
 
 #[test]
+fn key_add_of_a_file_that_is_not_there_exits_with_1_and_names_it() {
+    let sandbox = Sandbox::new("key-file");
+    let args = ["key", "add", "--no-password", "example-key.key"];
+    let output = sandbox.run(1, &args, "");
+    assert_eq!(output.stdout, "");
+    assert_eq!(
+        output.stderr,
+        "Error: key error: failed to read key file 'example-key.key': No such file or directory \
+         (os error 2)\n"
+    );
+}
+
+#[test]
 fn key_add_refuses_a_name_that_a_line_of_the_keystore_cannot_hold() {
     let sandbox = Sandbox::new("key-name");
     for name in [

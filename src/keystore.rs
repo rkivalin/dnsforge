@@ -177,7 +177,8 @@ pub fn add_key(
     no_password: bool,
 ) -> Result<KeyInfo> {
     let content = match file {
-        Some(p) if p.to_str() != Some("-") => fs::read_to_string(p)?,
+        Some(p) if p.to_str() != Some("-") => fs::read_to_string(p)
+            .map_err(|e| Error::Key(format!("failed to read key file '{}': {e}", p.display())))?,
         _ => {
             let mut buf = String::new();
             io::stdin().lock().read_to_string(&mut buf)?;

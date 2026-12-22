@@ -52,7 +52,7 @@ with `script error in` and the name of the file.
 | `key error: passwords do not match` | The two passwords that `key add` asked for differ. Nothing is stored. |
 | `key error: missing key name in BIND key file` | The key file isn't one key in BIND's format, with `key`, `algorithm` and `secret` each on a line of its own. The same with `missing algorithm` or `missing secret`. |
 | `key error: invalid base64 in key secret: …` | The secret of the key file isn't base64. |
-| `No such file or directory (os error 2)` | The key file that `key add` names isn't there. |
+| `key error: failed to read key file '…': No such file or directory (os error 2)` | The key file that `key add` names isn't there. The same with `Permission denied` for one that the user may not read. |
 | `DNS error: unsupported TSIG algorithm: …` | The key is for an algorithm that dnsforge doesn't sign with, such as `hmac-md5`. Make a key for `hmac-sha256` ([The TSIG key](server.md#the-tsig-key)). |
 | `key error: …/keys.txt:…: invalid format (expected name:tsig-name:algorithm:encryption:data)` | The line of that number in the keystore has too few fields ([The format of the keystore](keys.md#the-format-of-the-keystore)). `apply` and the `key` commands stop there until the line is corrected or taken out. |
 | `key error: …/keys.txt:…: the fourth field is neither 'plain' nor 'encrypted'` | The same for a field of that line: the message says which one and what is wrong with it, as in `the fifth field, the secret, isn't base64`, and never shows what the field has. A secret that `is empty` may come from a script whose variable wasn't set. |
