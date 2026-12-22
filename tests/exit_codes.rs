@@ -145,18 +145,24 @@ impl Drop for Sandbox {
 /// end. It accepts any update and changes nothing, and its zone
 /// `example.com` has the address 192.0.2.10.
 fn start_server() -> SocketAddr {
+    start_server_that_answers_updates(ResponseCode::NoError)
+}
+
+/// The same server, which answers each update with `code`.
+fn start_server_that_answers_updates(code: ResponseCode) -> SocketAddr {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let address = listener.local_addr().unwrap();
     thread::spawn(move || {
         for stream in listener.incoming() {
-            answer(stream.unwrap()).unwrap();
+            answer(stream.unwrap(), code).unwrap();
         }
     });
     address
 }
 
-/// Answers one request, and refuses one that `example-key` didn't sign.
-fn answer(mut stream: TcpStream) -> io::Result<()> {
+/// Answers one request, an update with `update`, and refuses one that
+/// `example-key` didn't sign.
+fn answer(mut stream: TcpStream, update: ResponseCode) -> io::Result<()> {
     let mut length = [0; 2];
     stream.read_exact(&mut length)?;
     let mut bytes = vec![0; u16::from_be_bytes(length).into()];
@@ -185,6 +191,8 @@ fn answer(mut stream: TcpStream) -> io::Result<()> {
         for data in [soa.clone(), a, soa] {
             response.add_answer(Record::from_rdata(zone.clone(), 3600, data));
         }
+    } else {
+        response.set_response_code(update);
     }
 
     // RFC 8945, section 4.3: the MAC of the request with its length, the
@@ -465,6 +473,20 @@ fn apply_exits_with_0_when_it_applies_and_when_it_is_answered_no() {
         );
         assert_eq!(output.stderr, stderr, "{args:?} answered {input:?}");
     }
+}
+
+#[test]
+fn apply_whose_update_the_server_refuses_exits_with_1_and_names_both_causes() {
+    let sandbox = Sandbox::new("apply-refused");
+    sandbox.add_key();
+    let server = start_server_that_answers_updates(ResponseCode::Refused);
+    sandbox.add_zone(server, "192.0.2.11");
+    let output = sandbox.run(1, &["apply", "--no-confirm", "example.com.rhai"], "");
+    assert_eq!(
+        output.stderr,
+        "Error: DNS error: update REFUSED by server: it doesn't let this key make these changes, \
+         or doesn't take the zone that they would leave; its log says why\n"
+    );
 }
 
 #[test]

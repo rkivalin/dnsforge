@@ -139,17 +139,18 @@ cargo test --locked
   read `doc/` and `examples/`. They cover the comparison of records
   (`diff.rs`), the collection of a zone transfer from its messages
   (`dns/axfr.rs`, without a server), the name of the key in a signature
-  (`dns/tsig.rs`), the names and the TXT data of records
+  (`dns/tsig.rs`), the message for each answer to an update
+  (`dns/update.rs`), the names and the TXT data of records
   (`dns/record.rs`), the names in the data of the records that the
   functions of a script add, the range of each number that they take, the
   timers of `soa()`, the types that `keep()` takes and a `ttl()` before the
-  first `zone()` (`script/builtins.rs`), the encryption of the keystore, with a blob that
-  older crates encrypted and that a keystore on disk may still hold, the
-  mode of its temporary file, the lines of it that can't be read, and the
-  forms of BIND's key files (`keystore.rs`), `import` from the folder of
-  the file that it is in and in a block, and the limit of a chain of them,
-  which write files in the temporary directory (`script/mod.rs`),
-  `--version`, and the reference.
+  first `zone()` (`script/builtins.rs`), the encryption of the keystore,
+  with a blob that older crates encrypted and that a keystore on disk may
+  still hold, the mode of its temporary file, the lines of it that can't be
+  read, and the forms of BIND's key files (`keystore.rs`), `import` from
+  the folder of the file that it is in and in a block, and the limit of a
+  chain of them, which write files in the temporary directory
+  (`script/mod.rs`), `--version`, and the reference.
 - `tests/exit_codes.rs` runs the binary and checks each exit code of
   "Exit codes" in `doc/running.md`, with what goes to the standard output
   and the standard error: `check`, `apply` with and without `--dry-run`,
@@ -159,13 +160,13 @@ cargo test --locked
   `HOME` and `XDG_DATA_HOME` in a temporary directory, which holds its
   keystore, so the user's own is never read. The server of these tests is a
   thread that listens on `127.0.0.1` and answers signed requests: a
-  transfer with a zone of one address, an update by accepting it, without a
-  look at its changes, and a request that another key signed by refusing
-  it.
+  transfer with a zone of one address, an update by accepting it, or by
+  refusing it in one test, without a look at its changes, and a request
+  that another key signed by refusing it.
 - No test runs dnsforge against a real server, checks what an update sends,
-  has the server refuse one, asks for a password, or checks what else a
-  function of a script adds: a change to those is tried against the DNS
-  server of [Trying it locally](#trying-it-locally).
+  asks for a password, or checks what else a function of a script adds: a
+  change to those is tried against the DNS server of
+  [Trying it locally](#trying-it-locally).
 
 ### The reference
 

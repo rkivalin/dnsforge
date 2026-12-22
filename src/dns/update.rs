@@ -8,7 +8,7 @@ use hickory_proto::op::{
 };
 use hickory_proto::rr::{DNSClass, Name, Record, RecordType};
 use hickory_proto::tcp::TcpClientStream;
-use hickory_proto::xfer::{DnsHandle, DnsResponse};
+use hickory_proto::xfer::DnsHandle;
 
 use crate::dns::record::Change;
 use crate::error::{Error, Result};
@@ -88,19 +88,21 @@ pub async fn apply_changes(
             .ok_or_else(|| Error::Dns("DNS update: no response".into()))?
             .map_err(|e| Error::Dns(format!("DNS update failed: {e}")))?;
 
-    check_update_response(&response)?;
+    check_update_response(response.response_code())?;
 
     bg_handle.abort();
     Ok(())
 }
 
-/// Check the DNS response code from an update operation.
-fn check_update_response(response: &DnsResponse) -> Result<()> {
-    let code = response.response_code();
+/// Turns the response code of an update into an error. A server has nothing but
+/// the code to say why it refuses one.
+fn check_update_response(code: ResponseCode) -> Result<()> {
     match code {
         ResponseCode::NoError => Ok(()),
         ResponseCode::Refused => Err(Error::Dns(
-            "update REFUSED by server (check TSIG key and update-policy)".into(),
+            "update REFUSED by server: it doesn't let this key make these changes, or doesn't take \
+             the zone that they would leave; its log says why"
+                .into(),
         )),
         ResponseCode::NotAuth => Err(Error::Dns(
             "server is not authoritative for this zone (NOTAUTH)".into(),
@@ -109,5 +111,45 @@ fn check_update_response(response: &DnsResponse) -> Result<()> {
             "update name is not within the zone (NOTZONE)".into(),
         )),
         _ => Err(Error::Dns(format!("server responded with {code}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_of_each_response_code_what_the_server_answered() {
+        assert!(check_update_response(ResponseCode::NoError).is_ok());
+        for (code, expected) in [
+            (
+                ResponseCode::Refused,
+                "DNS error: update REFUSED by server: it doesn't let this key make these changes, \
+                 or doesn't take the zone that they would leave; its log says why",
+            ),
+            (
+                ResponseCode::NotAuth,
+                "DNS error: server is not authoritative for this zone (NOTAUTH)",
+            ),
+            (
+                ResponseCode::NotZone,
+                "DNS error: update name is not within the zone (NOTZONE)",
+            ),
+            (
+                ResponseCode::ServFail,
+                "DNS error: server responded with Server Failure",
+            ),
+            (
+                ResponseCode::FormErr,
+                "DNS error: server responded with Form Error",
+            ),
+            (
+                ResponseCode::NotImp,
+                "DNS error: server responded with Not Implemented",
+            ),
+        ] {
+            let error = check_update_response(code).unwrap_err().to_string();
+            assert_eq!(error, expected, "{code:?}");
+        }
     }
 }

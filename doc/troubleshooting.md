@@ -88,13 +88,29 @@ before it have all of theirs ([Applying](running.md#applying)).
 
 | The message says | What it means and what to do |
 | ---------------- | ---------------------------- |
-| `DNS error: update REFUSED by server (check TSIG key and update-policy)` | The server refused the update, all of it. In BIND, `update-policy` doesn't allow the key to change every record of the zone: it needs `grant … zonesub ANY;`, as NS and SOA records are left out without `ANY` ([BIND 9](server.md#bind-9)). The log says `rejected by secure update (REFUSED)`. BIND also refuses updates while a zone is frozen. |
+| `DNS error: update REFUSED by server: it doesn't let this key make these changes, or doesn't take the zone that they would leave; its log says why` | The server refused the update, all of it, and the zone is as it was. The answer has no reason, and the server's log does ([An update that BIND refuses](#an-update-that-bind-refuses)). The key itself is right: the server took its signature. |
 | `DNS error: DNS update failed: proto error: char data length exceeds 255: …` | A string of a TXT record has more than 255 bytes: split it into several strings ([Text](zones.md#text)). dnsforge sent nothing. |
 | `DNS error: invalid record name '…': …` | The name of a record isn't a DNS name, as with two dots in a row. `check` and a dry run don't find this one. |
 | `DNS error: server is not authoritative for this zone (NOTAUTH)` | The server doesn't serve the zone, or not to this key. |
 | `DNS error: update name is not within the zone (NOTZONE)` | A record's name ends with a dot and is outside the zone. Names relative to the zone can't be outside it ([Names](zones.md#names)). |
-| `DNS error: server responded with …` | The server answered the update with another error, which it names. Its log says more. |
+| `DNS error: server responded with …` | The server answered the update with another error, which it names. Its log says more. BIND answers `Server Failure` when it can't write the zone's journal, and logs `journal open failed`, and when the zone would have more records than its `max-records`, and logs `records in zone (…) exceeds max-records (…)`. |
 | `DNS error: update connection to … failed: …` | The server took the zone transfer but not the connection of the update. |
+
+### An update that BIND refuses
+
+BIND answers `REFUSED` for each of these, and its log tells them apart:
+
+| BIND's log says | What it means and what to do |
+| --------------- | ---------------------------- |
+| `update failed: rejected by secure update (REFUSED)` | `update-policy` doesn't allow the key to change every record of the update. It needs `grant … zonesub ANY;`, as NS and SOA records are left out without `ANY` ([BIND 9](server.md#bind-9)). |
+| `update '…' denied` | The zone takes no updates, or none from this key: it has no `update-policy`, or an `allow-update` that doesn't name the key. |
+| `update forwarding '…' denied` | The server is a secondary of the zone. Name its primary in `server()` ([`server(addr)`](zones.md#serveraddr)). |
+| `update failed: dynamic update temporarily disabled because the zone is frozen.` | `rndc freeze` stopped the updates of the zone, and `rndc thaw` takes them up again ([The zone's file and its serial](server.md#the-zones-file-and-its-serial)). |
+| `…/MX '…' has no address records (A or AAAA)` | An MX record that the update adds names a host in the zone that has no address. Add its `a()` or `aaaa()`, or correct the name. |
+| `…/MX '…' is a CNAME (illegal)` | An MX record names an alias. Name the host that the alias stands for, or give the name an address in place of the CNAME record. |
+| `update rejected: post update name server sanity check failed` | An NS record of the zone itself names a host in the zone that would have no address, or a CNAME record. Add the `a()` or `aaaa()` of each such name server. The update may also delete the address of one that the zone keeps: with `attempt to delete last NS ignored` before it in the log, the update replaces all the name servers of the zone, and BIND keeps the last of the old ones. Leave its address in the zone file, apply twice, and take the address out after that. |
+| `…: bad owner name (check-names)` | The name of an A, AAAA or MX record isn't a host name, such as one with an underscore. |
+| `…: bad name (check-names)` | The same for the host that an MX, NS or SRV record names. |
 
 ## Changes that come back on every run
 
@@ -113,6 +129,13 @@ The server applied the update in a way that differs from the zone file:
   record of a zone, and logs `attempt to delete last NS ignored`. List the
   zone's NS records ([Name servers and
   delegations](zones.md#name-servers-and-delegations)).
+- **A CNAME record beside other records of its name.** A name with a CNAME
+  record has no others, and the zone itself, `@`, can't have one, as it has
+  its SOA record. BIND keeps what the name had first, and logs `attempt to
+  add CNAME alongside non-CNAME ignored`, or `attempt to add non-CNAME
+  alongside CNAME ignored`. Take one or the other out of the zone file.
+- **An NS record of a wildcard.** BIND logs `attempt to add wildcard NS
+  record ignored`.
 - **Two CNAME records for one name.** A name has one CNAME, and the server
   keeps the last that it got.
 
