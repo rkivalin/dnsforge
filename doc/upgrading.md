@@ -75,6 +75,14 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   needed `import "common.rhai"` when a file in that folder imported it.
   `dnsforge check` fails at a path that leads to no file. Zone files that
   are all in one folder need no change ([Modules](zones.md#modules)).
+- **A name with letters outside ASCII is refused**, also where 0.x took it:
+  as the name of a record that the server had already, and in a keep rule.
+  Write its punycode form, which begins with `xn--`, as in
+  `keep("xn--bcher-kva", "TXT")` where 0.x had `keep("bücher", "TXT")`.
+  `dnsforge check` fails at each such name. 0.x couldn't change such a
+  record, and the update of its zone failed; the changes now show these
+  names in their punycode form, and `apply` changes them as any other
+  ([Names](zones.md#names)).
 - **`dnsforge --version` prints the version**, which 0.x had no option for.
 
 The keystore of 0.x needs no change, and a zone file only what the list

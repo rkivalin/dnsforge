@@ -73,6 +73,12 @@ difference, and neither does upper or lower case: `"mail.example.com."` and
 `"mail.example.com"` are the same name, and `"mail"` is `mail.` at the
 root, not a name in the zone. The changes show it with the dot.
 
+An internationalized name is written in its punycode form, as the DNS has
+it: `"xn--bcher-kva"` for `bücher`. That goes for the zone, the names of its
+records and keep rules, and the names that a record points to. dnsforge
+shows such a name in the same form, and refuses one with letters outside
+ASCII.
+
 ## Setting up a zone
 
 ### `server(addr)`

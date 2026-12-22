@@ -114,7 +114,7 @@ impl AxfrCollector {
             }
 
             self.records.push(Record {
-                name: rr.name().to_string(),
+                name: rr.name().to_ascii(),
                 ttl: rr.ttl(),
                 rtype,
                 rdata: rr.data().clone(),
@@ -176,6 +176,15 @@ mod tests {
         assert!(done);
         let records = c.finish("example.com").unwrap();
         assert_eq!(records.len(), 2); // opening SOA + A, closing SOA excluded
+    }
+
+    #[test]
+    fn keeps_a_punycode_label_of_an_owner_name() {
+        let mut c = AxfrCollector::new();
+        let owner = "sub.xn--bcher-kva.example.com.";
+        assert!(c.ingest(&[soa_rr(), a_rr(owner, [192, 0, 2, 1]), soa_rr()]));
+        let records = c.finish("example.com").unwrap();
+        assert_eq!(records[1].name, owner);
     }
 
     #[test]

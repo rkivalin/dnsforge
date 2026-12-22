@@ -41,6 +41,7 @@ impl ScriptState {
         rdata: RData,
     ) -> std::result::Result<(), Box<EvalAltResult>> {
         let domain = self.current_domain()?.to_owned();
+        check_ascii(name)?;
         let fqdn = normalize_name(name, &domain);
         let ttl = self.ttl;
         let zone = self.current_zone_mut()?;
@@ -62,6 +63,7 @@ impl ScriptState {
         let server = self.server.clone().ok_or_else(|| -> Box<EvalAltResult> {
             "no server defined; call server() before zone()".into()
         })?;
+        check_ascii(domain)?;
         self.ttl = 3600;
         self.zones.push(ZoneDefinition {
             server,
@@ -91,9 +93,23 @@ impl ScriptState {
 
 type SharedState = Rc<RefCell<ScriptState>>;
 
+/// Refuses a name that isn't in ASCII: the DNS has an internationalized label
+/// in its punycode form, and so do the names of a zone transfer.
+fn check_ascii(name: &str) -> std::result::Result<(), Box<EvalAltResult>> {
+    if name.is_ascii() {
+        return Ok(());
+    }
+    Err(format!(
+        "invalid DNS name '{name}': write a label that isn't ASCII in its punycode form, \
+         such as xn--bcher-kva for bücher"
+    )
+    .into())
+}
+
 /// Parses a name that a record points to, which is absolute with or without
 /// its final dot, as the names of a zone transfer are.
 fn parse_name(s: &str) -> std::result::Result<Name, Box<EvalAltResult>> {
+    check_ascii(s)?;
     let mut name = Name::from_ascii(s)
         .map_err(|e| -> Box<EvalAltResult> { format!("invalid DNS name '{s}': {e}").into() })?;
     name.set_fqdn(true);
@@ -490,6 +506,7 @@ pub const FUNCTIONS: &[Function] = &[
                     })?;
                     let mut s = st.borrow_mut();
                     let domain = s.current_domain()?.to_owned();
+                    check_ascii(name)?;
                     let fqdn = normalize_name(name, &domain);
                     let zone = s.current_zone_mut()?;
                     zone.keeps.push(KeepRule { name: fqdn, rtype });
@@ -660,6 +677,51 @@ pub(crate) mod tests {
                     "{calls} differs from {with} on the server: {changes:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn takes_the_punycode_form_of_a_name_as_the_server_has_it() {
+        for call in [
+            r#"a("xn--bcher-kva", "192.0.2.10")"#,
+            r#"cname("www", "xn--bcher-kva.example.net.")"#,
+            r#"mx("@", 10, "xn--bcher-kva.example.net.")"#,
+            r#"ns("lab", "xn--bcher-kva.example.net.")"#,
+            r#"srv("_sip._tcp", 1, 2, 3, "xn--bcher-kva.example.net.")"#,
+            r#"soa("xn--bcher-kva.example.net.", "admin.xn--bcher-kva.example.net.", #{})"#,
+        ] {
+            let script = records(call);
+            let server: Vec<Record> = script.iter().map(from_server).collect();
+            let shown = server[0].to_string();
+            assert!(shown.contains("xn--bcher-kva.example."), "{shown}");
+            let changes = compute_changes(&script, &server, &[]);
+            assert!(changes.is_empty(), "{call}: {changes:?}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_name_that_is_not_in_ascii_and_asks_for_its_punycode_form() {
+        for call in [
+            r#"zone("bücher.example", "example-key")"#,
+            r#"a("bücher", "192.0.2.10")"#,
+            r#"txt("www.bücher.example.com.", "text")"#,
+            r#"cname("www", "bücher.example.net.")"#,
+            r#"soa("ns1.example.com.", "admin.bücher.example.net.", #{})"#,
+            r#"caa("@", "issue", "bücher.example.net")"#,
+            r#"keep("bücher", "TXT")"#,
+        ] {
+            let mut engine = Engine::new();
+            register_builtins(&mut engine, SharedState::default());
+            let error = engine
+                .run(&format!(
+                    r#"server("192.0.2.53"); zone("example.com", "example-key"); {call}"#
+                ))
+                .expect_err(call)
+                .to_string();
+            assert!(
+                error.contains("invalid DNS name '") && error.contains("xn--bcher-kva for bücher"),
+                "{call}: {error}"
+            );
         }
     }
 
