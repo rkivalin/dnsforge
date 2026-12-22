@@ -5,8 +5,10 @@ use hickory_proto::rr::{RData, RecordType};
 
 /// A normalized DNS record for comparison and display.
 ///
-/// Uses hickory's `RData` directly to avoid lossy string round-tripping.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Uses hickory's `RData` directly to avoid lossy string round-tripping. Two
+/// records are equal without regard to case in their names and in the names in
+/// their data, as in the DNS.
+#[derive(Debug, Clone, Eq)]
 pub struct Record {
     /// Fully qualified domain name (e.g. "www.example.com."), in ASCII, with
     /// an internationalized label in its punycode form
@@ -17,6 +19,15 @@ pub struct Record {
     pub rtype: RecordType,
     /// Record data (structured, not string)
     pub rdata: RData,
+}
+
+impl PartialEq for Record {
+    fn eq(&self, other: &Self) -> bool {
+        self.ttl == other.ttl
+            && self.rtype == other.rtype
+            && self.name.eq_ignore_ascii_case(&other.name)
+            && self.rdata == other.rdata
+    }
 }
 
 impl fmt::Display for Record {

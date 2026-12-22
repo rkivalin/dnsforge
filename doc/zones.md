@@ -65,7 +65,8 @@ strings 1 000 000 bytes. A chain of imports may have 32 files
 The first argument of a record is its name, relative to the zone: `www` in
 `example.com` is `www.example.com.`, `@` is the zone itself, and `*.apps`
 is a wildcard. A name that ends with a dot is taken as it is, as in
-`"www.example.com."`. Upper case becomes lower case.
+`"www.example.com."`. Upper case becomes lower case, and a record that the
+server has under the same name in another case is no change.
 
 A name that a record points to, the target of an NS, CNAME, MX or SRV
 record and the names of the SOA record, is taken as it is written, never

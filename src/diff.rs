@@ -223,6 +223,45 @@ mod tests {
     }
 
     #[test]
+    fn finds_no_change_in_the_case_of_a_name() {
+        let desired = [
+            a_rec("www.example.com.", 3600, "192.0.2.1"),
+            ns_rec("lab.example.com.", "ns1.example.net."),
+            soa_rec("example.com.", 3600, 0, 3600),
+        ];
+        let current = [
+            a_rec("WWW.Example.com.", 3600, "192.0.2.1"),
+            ns_rec("lab.EXAMPLE.com.", "NS1.example.NET."),
+            soa_rec("Example.com.", 3600, 7, 3600),
+        ];
+        let none: [String; 0] = [];
+        assert_eq!(shown(&desired, &current, &[]), none);
+        assert_eq!(shown(&current, &desired, &[]), none);
+    }
+
+    #[test]
+    fn shows_a_deletion_in_the_case_of_the_server_and_an_addition_in_the_scripts() {
+        assert_eq!(
+            shown(
+                &[a_rec("www.example.com.", 3600, "192.0.2.2")],
+                &[a_rec("WWW.example.com.", 3600, "192.0.2.1")],
+                &[],
+            ),
+            [
+                "- WWW.example.com. 3600 IN A 192.0.2.1",
+                "+ www.example.com. 3600 IN A 192.0.2.2",
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_a_name_in_another_case_than_the_rules() {
+        let current = three_types("Lab.example.com.");
+        let keeps = [keep("lab.EXAMPLE.com.", RecordType::ANY)];
+        assert!(shown(&[], &current, &keeps).is_empty());
+    }
+
+    #[test]
     fn adds_the_records_of_the_script_to_a_name_that_keeps_every_type() {
         let current = three_types("lab.example.com.");
         let desired = [
