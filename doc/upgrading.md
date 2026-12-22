@@ -111,6 +111,23 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   `dnsforge check` fails at such a key. Take it out to leave the record as
   it is, or write the timer's name right, which changes the record on the
   server at the next `apply` ([The SOA record](zones.md#the-soa-record)).
+- **An `import` inside a block runs its file.** 0.x skipped one that
+  nothing after it in the block used, without a word: `if … { import
+  "example.net.rhai"; }` left out the zones of the file, and `apply` now
+  applies them. Look for each `import` inside braces in the zone files, and
+  run `dnsforge apply --dry-run` before the next `apply`. Take the `import`
+  out where its zones shouldn't be applied, and where records follow it,
+  write them before it, as they go to the last zone that the file starts
+  ([Modules](zones.md#modules)).
+- **A script reaches the limit of 100 000 operations earlier**, as dnsforge
+  runs every statement as it is written, where 0.x simplified the script
+  first. A file that writes out 20 000 records, one call each, reaches it,
+  where 0.x took nearly 25 000, and a calculation in a loop counts each time.
+  `dnsforge check` fails at such a file: split it into one for each zone,
+  and name them all on the command line rather than in an `import`, whose
+  operations count too. It also fails at a statement that is only a name
+  which the script doesn't define, such as `example;`, which 0.x skipped:
+  take it out.
 - **A chain of imports has a limit of 32 files**, each of which imports the
   next. 0.x had none, and crashed at a chain that was long enough.
   `dnsforge check` fails at the first file past the limit: import it from a

@@ -38,7 +38,8 @@ and changes with it, as [The reference](#the-reference) says.
   `dns/update.rs`, one zone after the other. `check` runs the files and
   connects to nothing.
 - `script/mod.rs` runs a zone file in a Rhai engine with the limits that
-  `doc/zones.md` gives, such as 100 000 operations. `script/imports.rs`
+  `doc/zones.md` gives, such as 100 000 operations, and without Rhai's
+  optimizer, which drops an `import` in a block. `script/imports.rs`
   resolves an `import` from the folder of the file that it is in, runs each
   file once, refuses files that import each other and a chain of more than
   32 files, and names a file that isn't there by the path that it looked
@@ -146,8 +147,8 @@ cargo test --locked
   older crates encrypted and that a keystore on disk may still hold, the
   mode of its temporary file, the lines of it that can't be read, and the
   forms of BIND's key files (`keystore.rs`), `import` from the folder of
-  the file that it is in, and the limit of a chain of them, which write
-  files in the temporary directory (`script/mod.rs`), `--version`, and the
+  the file that it is in and in a block, and the limit of a chain of them,
+  which write files in the temporary directory (`script/mod.rs`), `--version`, and the
   reference.
 - `tests/exit_codes.rs` runs the binary and checks each exit code of
   "Exit codes" in `doc/running.md`, with what goes to the standard output

@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
-use rhai::Engine;
+use rhai::{Engine, OptimizationLevel};
 
 use crate::dns::record::ZoneDefinition;
 use crate::error::{Error, Result};
@@ -25,6 +25,9 @@ pub fn evaluate_file(path: &Path) -> Result<Vec<ZoneDefinition>> {
     {
         let mut engine = Engine::new();
 
+        // Rhai's optimizer drops an `import` whose module the rest of its block
+        // doesn't use, and with it the zones of the file.
+        engine.set_optimization_level(OptimizationLevel::None);
         engine.set_max_expr_depths(64, 32);
         engine.set_max_operations(100_000);
         engine.set_max_string_size(1_000_000);
@@ -308,6 +311,111 @@ fn domain() { read() }
             );
             assert!(error.starts_with(&expected), "{error}\nisn't\n{expected}");
         }
+    }
+
+    /// Scripts that import `zone.rhai` in a block that runs.
+    const IMPORTS_IN_BLOCKS: &[&str] = &[
+        r#"let t = true; if t { import "zone.rhai"; }"#,
+        r#"if env("DNSFORGE_TEST_UNSET", "set") != "" { import "zone.rhai"; }"#,
+        r#"{ import "zone.rhai"; }"#,
+        r#"let t = true; if t { import "zone.rhai"; let x = 1; }"#,
+        r#"let t = true; if t { import "zone.rhai" as z; }"#,
+        r#"let t = false; if t {} else { import "zone.rhai"; }"#,
+        r#"if true { import "zone.rhai"; }"#,
+        r#"let n = 1; switch n { 1 => { import "zone.rhai"; }, _ => {} }"#,
+        r#"for i in 0..2 { import "zone.rhai"; }"#,
+        r#"let i = 0; while i < 2 { i += 1; import "zone.rhai"; }"#,
+        r#"try { import "zone.rhai"; } catch {}"#,
+        r#"fn f() { import "zone.rhai"; } f();"#,
+        r#"fn f(t) { if t { import "zone.rhai"; } } f(true);"#,
+    ];
+
+    #[test]
+    fn runs_the_file_of_an_import_in_any_block() {
+        for script in IMPORTS_IN_BLOCKS {
+            let tree = Tree::new(
+                "block",
+                &[
+                    ("all.rhai", script),
+                    ("outer.rhai", r#"import "all.rhai";"#),
+                    ("zone.rhai", ZONE),
+                    ("common.rhai", COMMON),
+                ],
+            );
+            for file in ["all.rhai", "outer.rhai"] {
+                let zones = evaluate_file(&tree.0.join(file))
+                    .unwrap_or_else(|e| panic!("{file}: {script}: {e}"));
+                assert_eq!(zones.len(), 1, "{file}: {script}");
+                assert_eq!(zones[0].domain, "example.com", "{file}: {script}");
+            }
+        }
+    }
+
+    #[test]
+    fn leaves_the_file_of_an_import_alone_where_its_condition_is_false() {
+        let tree = Tree::new(
+            "condition",
+            &[
+                (
+                    "all.rhai",
+                    r#"
+import "zone.rhai";
+let t = false;
+if t { import "other.rhai"; }
+if false { import "other.rhai"; }
+"#,
+                ),
+                (
+                    "other.rhai",
+                    r#"server("ns1.example.com"); zone("example.net", "example-key");"#,
+                ),
+                ("zone.rhai", ZONE),
+                ("common.rhai", COMMON),
+            ],
+        );
+        assert_eq!(tree.domains("all.rhai"), ["example.com"]);
+    }
+
+    #[test]
+    fn runs_a_file_once_that_two_blocks_import() {
+        let tree = Tree::new(
+            "two-blocks",
+            &[
+                (
+                    "all.rhai",
+                    r#"
+let t = true;
+if t { import "zone.rhai"; }
+{ import "zone.rhai" as z; }
+"#,
+                ),
+                ("zone.rhai", ZONE),
+                ("common.rhai", COMMON),
+            ],
+        );
+        assert_eq!(tree.domains("all.rhai"), ["example.com"]);
+    }
+
+    #[test]
+    fn runs_the_calls_in_a_block_whose_result_nothing_uses() {
+        let tree = Tree::new(
+            "calls",
+            &[(
+                "zone.rhai",
+                r#"
+let t = true;
+if t { server("ns1.example.com"); }
+{ zone("example.com", "example-key"); }
+if t { ttl(300); }
+if t { a("@", "192.0.2.10"); }
+if t { keep("_acme-challenge", "TXT"); }
+"#,
+            )],
+        );
+        let zones = evaluate_file(&tree.0.join("zone.rhai")).unwrap();
+        assert_eq!(zones[0].records.len(), 1);
+        assert_eq!(zones[0].records[0].ttl, 300);
+        assert_eq!(zones[0].keeps.len(), 1);
     }
 
     #[test]

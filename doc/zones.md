@@ -452,6 +452,17 @@ import "example.com.rhai";
 import "example.net.rhai";
 ```
 
+An `import` may also be inside a block, such as that of an `if`, and runs
+its file when the script gets there:
+
+```rhai
+if env("STAGING", "") != "" {
+    import "staging.example.com.rhai";
+}
+```
+
+A name that `as` gives inside a block ends with the block.
+
 A path in `import` is taken from the folder of the file that the `import`
 is in, whatever the current directory is and whichever file dnsforge was
 given. So a file finds what it imports whether it is run itself or imported
