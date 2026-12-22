@@ -93,10 +93,17 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   authority may issue: `caa("@", "issue", ";")`. The next `apply` replaces
   the record on the server. `dnsforge check` fails at a value to change
   ([Certificate authorities](zones.md#certificate-authorities)).
+- **Every line of the keystore has to be one that dnsforge can read.** 0.x
+  found a secret that isn't base64 only when a zone used its key. Now
+  `apply` and every `key` command stop at such a line, whichever key they
+  are for, and at a line with an empty field. Where something other than
+  `dnsforge key add` wrote the keystore, run `dnsforge key list`, and
+  correct or take out the line that it names
+  ([Where the keystore is](keys.md#where-the-keystore-is)).
 - **`dnsforge --version` prints the version**, which 0.x had no option for.
 
-The keystore of 0.x needs no change, and a zone file only what the list
-above says.
+A keystore that `dnsforge key add` wrote needs no change, and a zone file
+only what the list above says.
 
 ## From 0.3.0 or earlier to 0.4.0 or later
 

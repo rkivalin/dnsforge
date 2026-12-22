@@ -141,7 +141,8 @@ cargo test --locked
   (`dns/record.rs`), the names in the data of the records that the
   functions of a script add (`script/builtins.rs`), the encryption of the
   keystore, with a blob that older crates encrypted and that a keystore on
-  disk may still hold (`keystore.rs`), `import` from the folder of the file
+  disk may still hold, and the lines of it that can't be read
+  (`keystore.rs`), `import` from the folder of the file
   that it is in, which writes files in the temporary directory
   (`script/mod.rs`), `--version`, and the reference.
 - `tests/exit_codes.rs` runs the binary and checks each exit code of

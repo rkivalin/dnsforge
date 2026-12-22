@@ -446,6 +446,48 @@ fn key_add_and_key_remove_keep_the_other_lines_of_the_keystore() {
 }
 
 #[test]
+fn line_that_cannot_be_read_exits_with_1_and_is_named_without_its_secret() {
+    let sandbox = Sandbox::new("key-bad-line");
+    sandbox.add_zone(SocketAddr::from(([127, 0, 0, 1], 0)), "192.0.2.10");
+    let not_base64 = SECRET_BASE64.replace('=', "*");
+    for (line, problem) in [
+        (
+            format!("example-net:hmac-sha256:plain:{SECRET_BASE64}"),
+            "invalid format (expected name:tsig-name:algorithm:encryption:data)",
+        ),
+        (
+            format!("example-net:example-key:hmac-sha256:{SECRET_BASE64}:plain"),
+            "the fourth field is neither 'plain' nor 'encrypted'",
+        ),
+        (
+            format!("example-net:example-key:hmac-sha256:plain:{not_base64}"),
+            "the fifth field, the secret, isn't base64",
+        ),
+    ] {
+        let content = format!("# keys\n{}\n{line}\n", key_line("example-key"));
+        sandbox.write_keystore(&content);
+        for args in [
+            &["key", "list"][..],
+            &["key", "add", "--no-password", "--name", "external-key"],
+            &["key", "remove", "example-key"],
+            &["apply", "--dry-run", "example.com.rhai"],
+        ] {
+            let output = sandbox.run(1, args, &key_file());
+            assert_eq!(output.stdout, "", "{args:?}");
+            assert_eq!(
+                output.stderr,
+                format!(
+                    "Error: key error: {}:3: {problem}\n",
+                    sandbox.keystore().display()
+                ),
+                "{args:?}"
+            );
+        }
+        assert_eq!(fs::read_to_string(sandbox.keystore()).unwrap(), content);
+    }
+}
+
+#[test]
 fn help_and_version_exit_with_0() {
     let sandbox = Sandbox::new("help");
     for args in [

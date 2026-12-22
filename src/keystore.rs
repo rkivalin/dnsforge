@@ -13,6 +13,7 @@ use crate::error::{Error, Result};
 
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
+const TAG_LEN: usize = 16;
 
 /// A parsed TSIG key ready for use.
 #[derive(Debug, Clone)]
@@ -150,7 +151,7 @@ pub fn load_key(name: &str, pw_cache: &mut PasswordCache) -> Result<TsigKey> {
     } else {
         BASE64
             .decode(&entry.data)
-            .map_err(|e| Error::Key(format!("invalid base64 in key '{}': {e}", entry.name)))?
+            .map_err(|_| Error::Key(format!("invalid base64 in key '{}'", entry.name)))?
     };
 
     Ok(TsigKey {
@@ -267,40 +268,57 @@ fn read_lines() -> Result<Vec<Line>> {
             continue;
         }
 
-        let parts: Vec<&str> = line.splitn(5, ':').collect();
-        if parts.len() != 5 {
-            return Err(Error::Key(format!(
-                "{}:{}: invalid format (expected name:tsig-name:algorithm:encryption:data)",
-                path.display(),
-                lineno + 1
-            )));
-        }
-
-        let encrypted = match parts[3] {
-            "plain" => false,
-            "encrypted" => true,
-            other => {
-                return Err(Error::Key(format!(
-                    "{}:{}: unknown encryption type '{other}'",
-                    path.display(),
-                    lineno + 1
-                )));
-            }
-        };
-
+        let entry = parse_line(line).map_err(|problem| {
+            Error::Key(format!("{}:{}: {problem}", path.display(), lineno + 1))
+        })?;
         lines.push(Line {
             text: text.to_string(),
-            key: Some(KeyEntry {
-                name: parts[0].to_string(),
-                tsig_name: parts[1].to_string(),
-                algorithm: parts[2].to_string(),
-                encrypted,
-                data: parts[4].to_string(),
-            }),
+            key: Some(entry),
         });
     }
 
     Ok(lines)
+}
+
+/// Parse a line of the keys file that has a key. The error says what is wrong
+/// with the line and quotes nothing of it: a secret may be in any field.
+fn parse_line(line: &str) -> std::result::Result<KeyEntry, &'static str> {
+    let fields: Vec<&str> = line.splitn(5, ':').collect();
+    let &[name, tsig_name, algorithm, encryption, data] = fields.as_slice() else {
+        return Err("invalid format (expected name:tsig-name:algorithm:encryption:data)");
+    };
+
+    let encrypted = match encryption {
+        "plain" => false,
+        "encrypted" => true,
+        _ => return Err("the fourth field is neither 'plain' nor 'encrypted'"),
+    };
+    if name.is_empty() {
+        return Err("the first field, the name of the key, is empty");
+    }
+    if tsig_name.is_empty() {
+        return Err("the second field, the name on the server, is empty");
+    }
+    if algorithm.is_empty() {
+        return Err("the third field, the algorithm, is empty");
+    }
+    if data.is_empty() {
+        return Err("the fifth field, the secret, is empty");
+    }
+    let secret = BASE64
+        .decode(data)
+        .map_err(|_| "the fifth field, the secret, isn't base64")?;
+    if encrypted && secret.len() <= SALT_LEN + NONCE_LEN + TAG_LEN {
+        return Err("the fifth field, the encrypted secret, is too short");
+    }
+
+    Ok(KeyEntry {
+        name: name.to_string(),
+        tsig_name: tsig_name.to_string(),
+        algorithm: algorithm.to_string(),
+        encrypted,
+        data: data.to_string(),
+    })
 }
 
 /// Write all lines to the keys file (atomically via rename).
@@ -365,7 +383,9 @@ fn parse_bind_key(content: &str) -> Result<ParsedBindKey> {
                 .trim_end_matches(';')
                 .trim()
                 .trim_matches('"');
-            secret = Some(sec.to_string());
+            if !sec.is_empty() {
+                secret = Some(sec.to_string());
+            }
         }
     }
 
@@ -417,7 +437,7 @@ fn encrypt_secret(secret: &[u8], password: &str) -> Result<String> {
 fn decrypt_secret(data: &str, password: &str) -> Result<Vec<u8>> {
     let packed = BASE64
         .decode(data)
-        .map_err(|e| Error::Key(format!("invalid base64: {e}")))?;
+        .map_err(|_| Error::Key("invalid base64".to_string()))?;
 
     if packed.len() < SALT_LEN + NONCE_LEN + 1 {
         return Err(Error::Key("encrypted data too short".to_string()));
@@ -459,6 +479,63 @@ mod tests {
             b"some-tsig-secret"
         );
         assert!(decrypt_secret(&blob, "wrong").is_err());
+    }
+
+    #[test]
+    fn says_what_is_wrong_with_a_line_and_quotes_nothing_of_it() {
+        const SECRET: &str = "c2VjcmV0IG9mIGFuIGV4YW1wbGU=";
+        let not_base64 = SECRET.replace('=', "*");
+        for (line, problem) in [
+            (
+                format!("example-key:hmac-sha256:plain:{SECRET}"),
+                "invalid format",
+            ),
+            (
+                format!("example-key:example-key:hmac-sha256:{SECRET}:plain"),
+                "the fourth field is neither",
+            ),
+            (
+                format!("example-key:example-key:hmac-sha256:Plain:{SECRET}"),
+                "the fourth field is neither",
+            ),
+            (
+                format!(":example-key:hmac-sha256:plain:{SECRET}"),
+                "the first field, the name of the key, is empty",
+            ),
+            (
+                format!("example-key::hmac-sha256:plain:{SECRET}"),
+                "the second field, the name on the server, is empty",
+            ),
+            (
+                format!("example-key:example-key::plain:{SECRET}"),
+                "the third field, the algorithm, is empty",
+            ),
+            (
+                "example-key:example-key:hmac-sha256:plain:".to_string(),
+                "the fifth field, the secret, is empty",
+            ),
+            (
+                format!("example-key:example-key:hmac-sha256:plain:{not_base64}"),
+                "the fifth field, the secret, isn't base64",
+            ),
+            (
+                format!("example-key:example-key:hmac-sha256:encrypted:{not_base64}"),
+                "the fifth field, the secret, isn't base64",
+            ),
+            (
+                format!("example-key:example-key:hmac-sha256:plain:{SECRET}:"),
+                "the fifth field, the secret, isn't base64",
+            ),
+            (
+                format!("example-key:example-key:hmac-sha256:encrypted:{SECRET}"),
+                "the fifth field, the encrypted secret, is too short",
+            ),
+        ] {
+            let Err(error) = parse_line(&line) else {
+                panic!("{line} was read as a key");
+            };
+            assert!(error.starts_with(problem), "{line}: {error}");
+        }
     }
 
     // A blob encrypted with aes-gcm 0.10, argon2 0.5 and rand 0.8, as a

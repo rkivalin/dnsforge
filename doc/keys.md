@@ -110,6 +110,11 @@ with `#` or `//`, are skipped, and stay where they are when dnsforge writes
 the file again: `key add` adds its line at the end, and `key remove` takes
 out the line of the key alone.
 
+A line that dnsforge can't read is an error of `apply` and of each `key`
+command, whichever key they are for. The message has the number of the line
+and what is wrong with it, and never its secret
+([Troubleshooting](troubleshooting.md#tsig-keys)).
+
 ## Encryption
 
 A key that is stored with a password is encrypted with AES-256-GCM, under a
