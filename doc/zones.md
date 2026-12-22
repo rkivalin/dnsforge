@@ -259,8 +259,9 @@ soa("ns1.example.com.", "hostmaster.example.com.", #{
 primary name server, the mailbox of the zone's administrator with its `@`
 written as a dot, and a map of the four timers, in seconds, from 0 to
 2147483647 each. A timer that the map leaves out takes its default, the
-value shown above, so `#{}` gives all four. The record's TTL is the one
-that `ttl()` set last.
+value shown above, so `#{}` gives all four. A key that isn't one of the
+four, as they are written here in lower case, is an error. The record's TTL
+is the one that `ttl()` set last.
 
 `soa()` takes no serial, and dnsforge compares the other fields and the
 TTL. A script without `soa()` leaves the SOA record as the server has it.

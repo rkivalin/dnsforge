@@ -16,6 +16,9 @@ const MAX_SECONDS: i64 = i32::MAX as i64;
 /// The greatest number of a field of 16 bits.
 const MAX_U16: i64 = u16::MAX as i64;
 
+/// The keys of the map that `soa()` takes.
+const TIMERS: [&str; 4] = ["refresh", "retry", "expire", "minimum"];
+
 /// Mutable state accumulated during script evaluation.
 #[derive(Debug, Default)]
 pub struct ScriptState {
@@ -519,7 +522,7 @@ pub const FUNCTIONS: &[Function] = &[
                       the mailbox `rname` of its administrator, with a dot for its `@`, and a \
                       map `params` of its timers in seconds, `refresh`, `retry`, `expire` and \
                       `minimum`, each from 0 to 2147483647, which default to 43200, 7200, \
-                      1209600 and 3600. The script gives no serial: dnsforge sends a changed \
+                      1209600 and 3600. Any other key is an error. The script gives no serial: dnsforge sends a changed \
                       SOA record with the server's serial plus one.",
         returns: None,
         register: |f| {
@@ -529,6 +532,7 @@ pub const FUNCTIONS: &[Function] = &[
                       rname: &str,
                       params: Map|
                       -> std::result::Result<(), Box<EvalAltResult>> {
+                    check_timers(&params)?;
                     // The serial is the server's: the comparison ignores this one
                     let soa = SOA::new(
                         parse_name(mname)?,
@@ -598,6 +602,17 @@ pub fn register_builtins(engine: &mut Engine, state: SharedState) {
             name: function.name,
             state: &state,
         });
+    }
+}
+
+/// Refuses parameters of `soa()` with a key that is none of [`TIMERS`].
+fn check_timers(params: &Map) -> std::result::Result<(), Box<EvalAltResult>> {
+    match params.keys().find(|key| !TIMERS.contains(&key.as_str())) {
+        Some(key) => Err(format!(
+            "unknown SOA parameter '{key}'; use 'refresh', 'retry', 'expire' or 'minimum'"
+        )
+        .into()),
+        None => Ok(()),
     }
 }
 
@@ -975,6 +990,53 @@ pub(crate) mod tests {
                 );
                 assert!(error.contains(&expected), "{call}: {error}");
             }
+        }
+    }
+
+    #[test]
+    fn takes_each_timer_alone_and_all_of_them_together() {
+        let timers = |params: &str| {
+            let call = format!(r#"soa("ns1.example.com.", "admin.example.com.", {params})"#);
+            let record = records(&call).remove(0);
+            TIMERS.map(|timer| number(&record, timer))
+        };
+        assert_eq!(timers("#{}"), [43200, 7200, 1209600, 3600]);
+        assert_eq!(timers("#{ refresh: 1 }"), [1, 7200, 1209600, 3600]);
+        assert_eq!(timers("#{ retry: 2 }"), [43200, 2, 1209600, 3600]);
+        assert_eq!(timers("#{ expire: 3 }"), [43200, 7200, 3, 3600]);
+        assert_eq!(timers("#{ minimum: 4 }"), [43200, 7200, 1209600, 4]);
+        assert_eq!(
+            timers("#{ refresh: 1, retry: 2, expire: 3, minimum: 4 }"),
+            [1, 2, 3, 4]
+        );
+    }
+
+    #[test]
+    fn refuses_a_key_of_soa_that_is_no_timer_and_names_those_that_are() {
+        for (params, key) in [
+            ("#{ refesh: 1 }", "refesh"),
+            ("#{ Retry: 5 }", "Retry"),
+            ("#{ serial: 7 }", "serial"),
+            (r#"#{ "": 1 }"#, ""),
+            (
+                "#{ refresh: 1, retry: 2, expire: 3, minimum: 4, ttl: 5 }",
+                "ttl",
+            ),
+        ] {
+            let mut engine = Engine::new();
+            register_builtins(&mut engine, SharedState::default());
+            let error = engine
+                .run(&format!(
+                    "server(\"192.0.2.53\");\nzone(\"example.com\", \"example-key\");\n\
+                     soa(\"ns1.example.com.\", \"admin.example.com.\", {params});"
+                ))
+                .expect_err(params);
+            assert_eq!(error.position().line(), Some(3), "{params}: {error}");
+            let error = error.to_string();
+            let expected = format!(
+                "unknown SOA parameter '{key}'; use 'refresh', 'retry', 'expire' or 'minimum' ("
+            );
+            assert!(error.contains(&expected), "{params}: {error}");
         }
     }
 

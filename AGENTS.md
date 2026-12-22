@@ -140,7 +140,8 @@ cargo test --locked
   (`dns/axfr.rs`, without a server), the names and the TXT data of records
   (`dns/record.rs`), the names in the data of the records that the
   functions of a script add, the range of each number that they take, the
-  types that `keep()` takes and a `ttl()` before the first `zone()`
+  timers of `soa()`, the types that `keep()` takes and a `ttl()` before the
+  first `zone()`
   (`script/builtins.rs`), the encryption of the keystore, with a blob that
   older crates encrypted and that a keystore on disk may still hold, the
   mode of its temporary file, the lines of it that can't be read, and the

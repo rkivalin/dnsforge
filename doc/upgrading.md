@@ -105,6 +105,12 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   2147483647, and the priority of `mx()` and the priority, the weight and
   the port of `srv()` from 0 to 65535. The next `apply` changes each record
   whose number on the server is another ([Records](zones.md#records)).
+- **A key of `soa()` that isn't a timer is an error.** 0.x ignored any key
+  of its map but `refresh`, `retry`, `expire` and `minimum`, such as a
+  misspelled `refesh`, and gave the timer that it was meant for its default.
+  `dnsforge check` fails at such a key. Take it out to leave the record as
+  it is, or write the timer's name right, which changes the record on the
+  server at the next `apply` ([The SOA record](zones.md#the-soa-record)).
 - **A chain of imports has a limit of 32 files**, each of which imports the
   next. 0.x had none, and crashed at a chain that was long enough.
   `dnsforge check` fails at the first file past the limit: import it from a
