@@ -297,8 +297,8 @@ keep("_25._tcp.mail", "TLSA");
 ```
 
 The name is relative to the zone, as the name of a record is. The type is
-written in upper case, as in `"TXT"`, and a rule keeps one name and one
-type: there are no wildcards. `dnsforge check` counts the keep rules of
+written as in `"TXT"`, in upper or lower case, and a rule keeps one name and
+one type: there are no wildcards. `dnsforge check` counts the keep rules of
 each zone.
 
 ## Variables and the environment

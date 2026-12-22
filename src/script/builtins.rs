@@ -134,6 +134,13 @@ fn parse_issuer(s: &str) -> std::result::Result<Option<Name>, Box<EvalAltResult>
     }
 }
 
+/// Parses a record type, such as `TXT`, in upper or lower case.
+fn parse_type(s: &str) -> std::result::Result<RecordType, Box<EvalAltResult>> {
+    s.to_ascii_uppercase()
+        .parse()
+        .map_err(|_| format!("unknown record type '{s}'").into())
+}
+
 /// A function that a zone script may call, with what the reference of
 /// dnsforge says of it.
 #[cfg_attr(
@@ -505,16 +512,14 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "keep",
         signatures: &["keep(name, rtype)"],
-        description: "Keeps the records of `name` of the type `rtype`, in upper case as in \
-                      `\"TXT\"`, which something else manages: dnsforge never deletes them.",
+        description: "Keeps the records of `name` of the type `rtype`, such as `\"TXT\"`, \
+                      which something else manages: dnsforge never deletes them.",
         returns: None,
         register: |f| {
             let st = f.state();
             f.signature(
                 move |name: &str, rtype: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-                    let rtype: RecordType = rtype.parse().map_err(|e| -> Box<EvalAltResult> {
-                        format!("invalid record type '{rtype}': {e}").into()
-                    })?;
+                    let rtype = parse_type(rtype)?;
                     let mut s = st.borrow_mut();
                     let domain = s.current_domain()?.to_owned();
                     check_ascii(name)?;
@@ -784,6 +789,25 @@ pub(crate) mod tests {
             let error = error.to_string();
             assert!(
                 error.contains("invalid DNS name 'ca..example.net'"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn takes_a_record_type_in_either_case_and_names_one_that_it_does_not_know() {
+        for (written, rtype) in [
+            ("TXT", RecordType::TXT),
+            ("txt", RecordType::TXT),
+            ("Tlsa", RecordType::TLSA),
+            ("a", RecordType::A),
+        ] {
+            assert_eq!(parse_type(written).unwrap(), rtype, "{written}");
+        }
+        for written in ["TEXT", "text", ""] {
+            let error = parse_type(written).unwrap_err().to_string();
+            assert!(
+                error.contains(&format!("unknown record type '{written}'")),
                 "{error}"
             );
         }

@@ -286,7 +286,7 @@
         },
         {
           "cells": {
-            "description": "Keeps the records of `name` of the type `rtype`, in upper case as in `\"TXT\"`, which something else manages: dnsforge never deletes them.",
+            "description": "Keeps the records of `name` of the type `rtype`, such as `\"TXT\"`, which something else manages: dnsforge never deletes them.",
             "signatures": [
               "keep(name, rtype)"
             ]
