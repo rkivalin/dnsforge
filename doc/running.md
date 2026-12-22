@@ -67,9 +67,12 @@ shows the changes as a dry run does, then asks:
 Apply changes? [y/N]
 ```
 
-`y` applies them, and so does `Y`. Any other answer, `yes` included, and
-the end of the input, leave the zones as they are: dnsforge says
-`Aborted.` and exits with 0. With nothing to change, it doesn't ask.
+`y` applies them, and so does `Y`. Any other answer, `yes` and an empty
+line included, leaves the zones as they are: dnsforge says
+`Aborted. Nothing was applied.` and exits with 0. The end of the input
+without an answer, as in a run from cron, does the same, and dnsforge adds
+that `--no-confirm` applies without asking. With nothing to change, it
+doesn't ask.
 
 `--no-confirm` applies the changes without asking.
 
@@ -120,7 +123,7 @@ off, and those of the changes too, though not the bold of the names.
 
 | Code | When                                                                                     |
 | ---- | ---------------------------------------------------------------------------------------- |
-| 0    | `check` found nothing wrong, a dry run found nothing to change, `apply` applied the changes, found none or was answered no, a `key` command succeeded, or `--help` or `--version` was given |
+| 0    | `check` found nothing wrong, a dry run found nothing to change, `apply` applied the changes, found none, was answered no or got no answer, a `key` command succeeded, or `--help` or `--version` was given |
 | 1    | an error, or a dry run that found changes                                                |
 | 2    | the command line was wrong, as with an option that doesn't exist                         |
 
@@ -135,8 +138,8 @@ dnsforge asks for two things on the terminal: the password of an encrypted
 key, and whether to apply. A run that nobody watches uses keys stored
 without a password ([Without a prompt](keys.md#without-a-prompt)), and
 `--no-confirm` or `--dry-run`. Without either, `apply` reads its answer
-from the standard input, and with none there, it applies nothing and exits
-with 0.
+from the standard input, and with none there, it says that nothing was
+applied and exits with 0.
 
 To apply the zones from a deploy script, check them all first, then apply:
 

@@ -114,9 +114,14 @@ pub async fn run(
         io::stderr().flush()?;
 
         let mut input = String::new();
-        io::stdin().read_line(&mut input)?;
+        let answered = io::stdin().read_line(&mut input)? > 0;
         if !input.trim().eq_ignore_ascii_case("y") {
-            eprintln!("Aborted.");
+            eprintln!("Aborted. Nothing was applied.");
+            if !answered {
+                eprintln!(
+                    "The input ended without an answer; --no-confirm applies without asking."
+                );
+            }
             return Ok(has_changes);
         }
     }

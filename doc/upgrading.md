@@ -67,6 +67,11 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   --dry-run` and compare the SOA record that it deletes, the server's, with
   the one that it adds. Where the server's is right, write `soa()` like it
   or leave `soa()` out ([The SOA record](zones.md#the-soa-record)).
+- **`apply` says `Aborted. Nothing was applied.`** where 0.x said
+  `Aborted.`, when the answer to its question isn't `y`. It still exits
+  with 0. A script that compares the whole line takes the new one. Where
+  the input ended without an answer, a second line says so and names
+  `--no-confirm` ([Applying](running.md#applying)).
 - **An `import` in an imported file is taken from that file's folder.** 0.x
   took it from the folder of the file that dnsforge was given. Where zone
   files are in more than one folder, write the path of each `import` from

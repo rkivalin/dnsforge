@@ -287,16 +287,18 @@ fn apply_exits_with_0_when_it_applies_and_when_it_is_answered_no() {
     sandbox.add_key();
     sandbox.add_zone(start_server(), "192.0.2.11");
     let question = "\nApply changes? [y/N] ";
+    let aborted = format!("{question}Aborted. Nothing was applied.\n");
     for (args, input, stderr) in [
-        (
-            &["apply", "example.com.rhai"][..],
-            "n\n",
-            format!("{question}Aborted.\n"),
-        ),
+        (&["apply", "example.com.rhai"][..], "n\n", aborted.clone()),
+        (&["apply", "example.com.rhai"], "yes\n", aborted.clone()),
+        (&["apply", "example.com.rhai"], "\n", aborted.clone()),
         (
             &["apply", "example.com.rhai"],
             "",
-            format!("{question}Aborted.\n"),
+            format!(
+                "{aborted}The input ended without an answer; --no-confirm applies without \
+                 asking.\n"
+            ),
         ),
         (
             &["apply", "example.com.rhai"],

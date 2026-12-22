@@ -112,8 +112,9 @@ The server applied the update in a way that differs from the zone file:
 
 `apply` that runs from a script without `--no-confirm` reads its answer
 from the standard input, takes anything but `y` or `Y` for no, says
-`Aborted.` and exits with 0. Give it `--no-confirm` ([From a script or
-CI](running.md#from-a-script-or-ci)).
+`Aborted. Nothing was applied.` and exits with 0. Where the input ended
+without an answer, it says that too. Give it `--no-confirm` ([From a script
+or CI](running.md#from-a-script-or-ci)).
 
 ## The command line
 
