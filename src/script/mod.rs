@@ -28,7 +28,7 @@ pub fn evaluate_file(path: &Path) -> Result<Vec<ZoneDefinition>> {
         engine.set_max_map_size(1_000);
 
         let missing = MissingFile::default();
-        engine.set_module_resolver(ImportResolver::new(missing.clone()));
+        engine.set_module_resolver(ImportResolver::new(path, missing.clone()));
         register_builtins(&mut engine, state.clone());
 
         let ast = engine
@@ -179,6 +179,71 @@ fn domain() { read() }
         );
         assert_eq!(tree.domains("sub/up.rhai"), ["example.com"]);
         assert_eq!(tree.domains("all.rhai"), ["example.com"]);
+    }
+
+    #[test]
+    fn refuses_files_that_import_each_other_and_names_them_in_order() {
+        let tree = Tree::new(
+            "cycle",
+            &[
+                ("self.rhai", r#"import "self.rhai";"#),
+                ("two.rhai", r#"import "sub/back.rhai";"#),
+                ("sub/back.rhai", r#"import "../two.rhai";"#),
+                ("one.rhai", r#"import "next.rhai";"#),
+                ("next.rhai", r#"import "last.rhai";"#),
+                ("last.rhai", r#"import "sub/../one.rhai";"#),
+                ("outside.rhai", r#"import "one.rhai";"#),
+                ("caller.rhai", r#"import "function.rhai" as f; f::again();"#),
+                ("function.rhai", r#"fn again() { import "caller.rhai"; }"#),
+            ],
+        );
+        for (file, cycle) in [
+            ("self.rhai", &["self.rhai", "self.rhai"][..]),
+            ("two.rhai", &["two.rhai", "sub/back.rhai", "two.rhai"]),
+            (
+                "one.rhai",
+                &["one.rhai", "next.rhai", "last.rhai", "one.rhai"],
+            ),
+            (
+                "outside.rhai",
+                &["one.rhai", "next.rhai", "last.rhai", "one.rhai"],
+            ),
+            (
+                "caller.rhai",
+                &["caller.rhai", "function.rhai", "caller.rhai"],
+            ),
+        ] {
+            let error = tree.error(file);
+            let files: Vec<String> = cycle
+                .iter()
+                .map(|file| tree.0.join(file).display().to_string())
+                .collect();
+            let expected = format!("import cycle: {}", files.join(" -> "));
+            assert!(
+                error.contains(&expected) && !error.contains(&format!("{expected} ->")),
+                "{error}\nhasn't\n{expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn takes_a_file_that_two_files_import_for_no_cycle() {
+        let tree = Tree::new(
+            "shared",
+            &[
+                (
+                    "all.rhai",
+                    r#"import "one.rhai"; import "two.rhai"; import "common.rhai";"#,
+                ),
+                ("one.rhai", ZONE),
+                (
+                    "two.rhai",
+                    r#"import "common.rhai" as common; zone("example.net", "example-key");"#,
+                ),
+                ("common.rhai", COMMON),
+            ],
+        );
+        assert_eq!(tree.domains("all.rhai"), ["example.com", "example.net"]);
     }
 
     #[test]

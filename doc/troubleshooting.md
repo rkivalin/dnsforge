@@ -36,6 +36,7 @@ with `script error in` and the name of the file.
 | `Too many operations` | The script ran 100 000 operations, as a loop that never ends does. |
 | `Cannot open script file '…': No such file or directory (os error 2)` | The path of a zone file is wrong. |
 | `Module not found: …` | An `import` names a file that isn't there. The message has the path that dnsforge looked for: the one in the `import`, taken from the folder of the file that the `import` is in, with `.rhai` in place of anything after the last dot ([Modules](zones.md#modules)). The lines after it name the files that led there. |
+| `Runtime error: import cycle: … -> …` | A file imports itself, or files import each other. The message names them in the order of the imports, from a file back to the same file. Take one of the imports out, and move what both files need into a third that both import ([Modules](zones.md#modules)). |
 
 ## TSIG keys
 

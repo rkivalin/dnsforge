@@ -37,7 +37,8 @@ impl MissingFile {
 }
 
 /// Resolves the path of an `import` from the folder of the file that the
-/// `import` is in, at any depth, and runs each file once.
+/// `import` is in, at any depth, runs each file once, and refuses a file that
+/// is still running, as one that imports itself.
 ///
 /// Rhai's [`FileModuleResolver`] loads the files, but takes a relative path
 /// from one folder for all of them, or from the path of the importing file as
@@ -48,17 +49,24 @@ pub struct ImportResolver {
     /// The path that each file was first imported by, under its real folder
     /// and its name: `sub/../common.rhai` is `common.rhai`.
     paths: RefCell<HashMap<PathBuf, PathBuf>>,
+    /// The files that are running, each imported by the one before it.
+    running: RefCell<Vec<String>>,
     missing: MissingFile,
 }
 
 impl ImportResolver {
-    /// A resolver that notes in `missing` a file that isn't there.
-    pub fn new(missing: MissingFile) -> Self {
-        Self {
+    /// A resolver for the imports of the script `file`, which notes in
+    /// `missing` a file that isn't there.
+    pub fn new(file: &Path, missing: MissingFile) -> Self {
+        let resolver = Self {
             files: FileModuleResolver::new_with_path(""),
             paths: RefCell::default(),
+            running: RefCell::default(),
             missing,
-        }
+        };
+        let file = resolver.first_path(file.to_path_buf());
+        resolver.running.borrow_mut().push(file);
+        resolver
     }
 
     /// The path of the file that an `import` of `path` in the file `source`
@@ -66,7 +74,11 @@ impl ImportResolver {
     fn complete(&self, source: Option<&str>, path: &str) -> String {
         let importing = source.and_then(|source| Path::new(source).parent());
         let path = importing.unwrap_or(Path::new("")).join(path);
-        let path = self.files.get_file_path(&path.to_string_lossy(), None);
+        self.first_path(self.files.get_file_path(&path.to_string_lossy(), None))
+    }
+
+    /// The path that the file at `path` was first named by.
+    fn first_path(&self, path: PathBuf) -> String {
         let real = path
             .parent()
             .and_then(|folder| fs::canonicalize(Path::new(".").join(folder)).ok())
@@ -79,8 +91,32 @@ impl ImportResolver {
         path.to_string_lossy().into_owned()
     }
 
-    /// Notes `path` as missing if `resolved` says that it is.
-    fn note(&self, path: String, resolved: Resolved) -> Resolved {
+    /// Starts an `import` of `path` in the file `source`, and returns the path
+    /// of the file that it names, which [`Self::finish`] takes.
+    fn start(
+        &self,
+        source: Option<&str>,
+        path: &str,
+        position: Position,
+    ) -> std::result::Result<String, Box<EvalAltResult>> {
+        let path = self.complete(source, path);
+        let mut running = self.running.borrow_mut();
+        if let Some(first) = running.iter().position(|file| *file == path) {
+            let mut files: Vec<&str> = running[first..].iter().map(String::as_str).collect();
+            // An import in a function can run when its file has ended.
+            files.extend(source.filter(|source| files.last() != Some(source)));
+            files.push(&path);
+            let message = format!("import cycle: {}", files.join(" -> "));
+            return Err(EvalAltResult::ErrorRuntime(message.into(), position).into());
+        }
+        running.push(path.clone());
+        Ok(path)
+    }
+
+    /// Ends the `import` of the file `path`, and notes it as missing if
+    /// `resolved` says that it is.
+    fn finish(&self, path: String, resolved: Resolved) -> Resolved {
+        self.running.borrow_mut().pop();
         if let Err(error) = &resolved
             && matches!(**error, EvalAltResult::ErrorModuleNotFound(..))
         {
@@ -98,9 +134,9 @@ impl ModuleResolver for ImportResolver {
         path: &str,
         position: Position,
     ) -> Resolved {
-        let path = self.complete(source, path);
+        let path = self.start(source, path, position)?;
         let resolved = self.files.resolve(engine, None, &path, position);
-        self.note(path, resolved)
+        self.finish(path, resolved)
     }
 
     // An import that runs in the state of the script counts towards its limits.
@@ -112,10 +148,10 @@ impl ModuleResolver for ImportResolver {
         path: &str,
         position: Position,
     ) -> Resolved {
-        let path = self.complete(global.source(), path);
+        let path = self.start(global.source(), path, position)?;
         let resolved = self
             .files
             .resolve_raw(engine, global, scope, &path, position);
-        self.note(path, resolved)
+        self.finish(path, resolved)
     }
 }

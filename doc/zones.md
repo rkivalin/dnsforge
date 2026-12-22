@@ -447,6 +447,10 @@ import "zones/example.com.rhai";
 import "../common.rhai" as common;
 ```
 
-A file that several others import runs once. The name of the file is
-written in full, with `.rhai`, which dnsforge puts in place of anything
-after the last dot: `import "example.com"` would look for `example.rhai`.
+A file that several others import runs once. A file can't import itself,
+nor can files import each other: dnsforge refuses such a cycle, and names
+its files.
+
+The name of the file is written in full, with `.rhai`, which dnsforge puts
+in place of anything after the last dot: `import "example.com"` would look
+for `example.rhai`.

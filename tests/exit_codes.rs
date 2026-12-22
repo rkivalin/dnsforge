@@ -202,6 +202,27 @@ fn check_of_a_wrong_file_exits_with_1() {
 }
 
 #[test]
+fn check_of_files_that_import_each_other_exits_with_1_and_names_them() {
+    let sandbox = Sandbox::new("check-cycle");
+    for (file, script) in [
+        ("example.com.rhai", r#"import "common.rhai";"#),
+        ("common.rhai", r#"import "example.com.rhai";"#),
+    ] {
+        fs::write(sandbox.root.join(file), script).unwrap();
+    }
+    let output = sandbox.run(1, &["check", "example.com.rhai"], "");
+    assert_eq!(output.stdout, "");
+    assert!(
+        output.stderr.starts_with(
+            "Error: script error in example.com.rhai: Runtime error: import cycle: \
+             example.com.rhai -> common.rhai -> example.com.rhai (line 1, position 8)\n"
+        ),
+        "{}",
+        output.stderr
+    );
+}
+
+#[test]
 fn dry_run_that_finds_changes_exits_with_1() {
     let sandbox = Sandbox::new("dry-run-changes");
     sandbox.add_key();

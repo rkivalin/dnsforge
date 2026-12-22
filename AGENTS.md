@@ -40,11 +40,11 @@ and changes with it, as [The reference](#the-reference) says.
 - `script/mod.rs` runs a zone file in a Rhai engine with the limits that
   `doc/zones.md` gives, such as 100 000 operations. `script/imports.rs`
   resolves an `import` from the folder of the file that it is in, runs each
-  file once, and names a file that isn't there by the path that it looked
-  for. `script/builtins.rs` has `FUNCTIONS`, the table of the functions
-  that a script may call besides Rhai's own, each with its signatures, its
-  description and the closure that registers it: the engine gets what the
-  table has and nothing else.
+  file once, refuses files that import each other, and names a file that
+  isn't there by the path that it looked for. `script/builtins.rs` has
+  `FUNCTIONS`, the table of the functions that a script may call besides
+  Rhai's own, each with its signatures, its description and the closure
+  that registers it: the engine gets what the table has and nothing else.
   Its `ScriptState` collects the zones: `server()` sets the server of the
   zones that follow, `zone()` starts one with a TTL of 3600, and each
   record goes to the last zone.
