@@ -354,12 +354,12 @@ builds dnsforge there from the source of the tag.
 - The version is the base number, the first part of the version in
   `Cargo.toml`, which stays `N.0.0`, and the build number, the count of
   commits: `1.240`. The base number goes up when an upgrade can't be taken
-  without a change to what uses dnsforge, such as the zone files or the
-  scripts that run it, as [Upgrading](doc/upgrading.md#versions) says. A
-  build gets the version as `DNSFORGE_VERSION`, which `--version` prints,
-  and without it dnsforge reports the version in `Cargo.toml`. `main`
-  stays linear, and a commit that a release tag reaches is never
-  rewritten.
+  without a change to what uses dnsforge, such as the zone files, the
+  keystore or the scripts that run it, as
+  [Upgrading](doc/upgrading.md#versions) says. A build gets the version as
+  `DNSFORGE_VERSION`, which `--version` prints, and without it dnsforge
+  reports the version in `Cargo.toml`. `main` stays linear, and a commit
+  that a release tag reaches is never rewritten.
 - `release/publish.sh` releases `main` once CI has passed on it. It drafts
   the notes from the commits since the last release and opens them in
   `$EDITOR`, builds everything in Docker, signs the tag, whose message is

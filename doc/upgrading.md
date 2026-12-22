@@ -5,9 +5,9 @@
 A version of dnsforge is `1.N`, where N counts the commits of dnsforge, so
 versions only go up, though not one by one. The first number goes up only
 when an upgrade can't be taken without a change to what uses dnsforge,
-such as the zone files or the scripts that run it. This page lists what
-each upgrade asks of its user, newest first, and an upgrade that it doesn't
-list asks nothing. The notes of each release, on its [GitHub
+such as the zone files, the keystore or the scripts that run it. This page
+lists what each upgrade asks of its user, newest first, and an upgrade that
+it doesn't list asks nothing. The notes of each release, on its [GitHub
 release](https://github.com/rkivalin/dnsforge/releases) and in its signed
 tag, say what changed.
 
@@ -99,7 +99,7 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   are for, and at a line with an empty field. Where something other than
   `dnsforge key add` wrote the keystore, run `dnsforge key list`, and
   correct or take out the line that it names
-  ([Where the keystore is](keys.md#where-the-keystore-is)).
+  ([The format of the keystore](keys.md#the-format-of-the-keystore)).
 - **`dnsforge --version` prints the version**, which 0.x had no option for.
 
 A keystore that `dnsforge key add` wrote needs no change, and a zone file
