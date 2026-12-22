@@ -34,6 +34,7 @@ with `script error in` and the name of the file.
 | `Runtime error: invalid CAA value '…'; use the domain of a certificate authority, or ';' to allow none` | The value of `caa()` is empty or `"."`. Write `";"` where no certificate authority may issue ([Certificate authorities](zones.md#certificate-authorities)). |
 | `Runtime error: unknown record type '…'` | `keep()` takes the name of a record type that dnsforge knows, such as `"TXT"` ([Records that something else manages](zones.md#records-that-something-else-manages)). |
 | `Runtime error: SOA parameter '…' must be an integer` | A timer of `soa()` is a string, such as `"1h"`, rather than a number of seconds. |
+| `Runtime error: invalid number … for '…' of …(); use 0 to …` | A number doesn't fit its field: a TTL or a timer of `soa()` is from 0 to 2147483647, and a priority, a weight or a port from 0 to 65535. The message names the argument, or the timer, and the function that has it ([Records](zones.md#records)). |
 | `Runtime error: invalid base64 OPENPGPKEY data: …` | The key of `openpgpkey()` isn't base64. |
 | `Too many operations` | The script ran 100 000 operations, as a loop that never ends does. |
 | `Cannot open script file '…': No such file or directory (os error 2)` | The path of a zone file is wrong. |

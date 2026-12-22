@@ -9,6 +9,13 @@ use rhai::{Dynamic, Engine, EvalAltResult, Map, RhaiNativeFunc};
 
 use crate::dns::record::{KeepRule, Record, ZoneDefinition, normalize_name};
 
+/// The greatest TTL and the greatest timer of an SOA record, in seconds
+/// (RFC 2181, section 8).
+const MAX_SECONDS: i64 = i32::MAX as i64;
+
+/// The greatest number of a field of 16 bits.
+const MAX_U16: i64 = u16::MAX as i64;
+
 /// Mutable state accumulated during script evaluation.
 #[derive(Debug, Default)]
 pub struct ScriptState {
@@ -100,6 +107,23 @@ impl ScriptState {
 }
 
 type SharedState = Rc<RefCell<ScriptState>>;
+
+/// The number that a script gives for `parameter` of `function`, as the type of
+/// its field, unless it is outside the range from 0 to `max`.
+fn in_range<T: TryFrom<i64>>(
+    function: &str,
+    parameter: &str,
+    number: i64,
+    max: i64,
+) -> std::result::Result<T, Box<EvalAltResult>> {
+    T::try_from(number)
+        .ok()
+        .filter(|_| (0..=max).contains(&number))
+        .ok_or_else(|| {
+            format!("invalid number {number} for '{parameter}' of {function}(); use 0 to {max}")
+                .into()
+        })
+}
 
 /// Refuses a name that isn't in ASCII: the DNS has an internationalized label
 /// in its punycode form, and so do the names of a zone transfer.
@@ -240,14 +264,16 @@ pub const FUNCTIONS: &[Function] = &[
     Function {
         name: "ttl",
         signatures: &["ttl(seconds)"],
-        description: "Sets the TTL of the records that follow, in seconds, up to the next \
-                      `ttl()` or `zone()`. It needs a `zone()` before it.",
+        description: "Sets the TTL of the records that follow, in seconds from 0 to \
+                      2147483647, up to the next `ttl()` or `zone()`. It needs a `zone()` \
+                      before it.",
         returns: None,
         register: |f| {
             let st = f.state();
             f.signature(
                 move |seconds: i64| -> std::result::Result<(), Box<EvalAltResult>> {
-                    st.borrow_mut().set_ttl(seconds as u32)
+                    let ttl = in_range("ttl", "seconds", seconds, MAX_SECONDS)?;
+                    st.borrow_mut().set_ttl(ttl)
                 },
             );
         },
@@ -308,7 +334,8 @@ pub const FUNCTIONS: &[Function] = &[
         name: "mx",
         signatures: &["mx(name, priority, target)"],
         description: "Adds an MX record of `name`, which sends its mail to the host `target`. \
-                      Mail goes to the hosts of the lowest `priority` first.",
+                      Mail goes to the hosts of the lowest `priority` first, which is from 0 to \
+                      65535.",
         returns: None,
         register: |f| {
             let st = f.state();
@@ -317,8 +344,8 @@ pub const FUNCTIONS: &[Function] = &[
                       priority: i64,
                       target: &str|
                       -> std::result::Result<(), Box<EvalAltResult>> {
-                    let exchange = parse_name(target)?;
-                    let mx = MX::new(priority as u16, exchange);
+                    let priority = in_range("mx", "priority", priority, MAX_U16)?;
+                    let mx = MX::new(priority, parse_name(target)?);
                     st.borrow_mut()
                         .add_record(name, RecordType::MX, RData::MX(mx))
                 },
@@ -406,7 +433,8 @@ pub const FUNCTIONS: &[Function] = &[
         signatures: &["srv(name, priority, weight, port, target)"],
         description: "Adds an SRV record of `name`, which offers the service at `port` of the \
                       host `target`. Clients try the hosts of the lowest `priority` first, and \
-                      share those of one priority by their `weight`.",
+                      share those of one priority by their `weight`. The three numbers are from \
+                      0 to 65535.",
         returns: None,
         register: |f| {
             let st = f.state();
@@ -417,8 +445,12 @@ pub const FUNCTIONS: &[Function] = &[
                       port: i64,
                       target: &str|
                       -> std::result::Result<(), Box<EvalAltResult>> {
-                    let target = parse_name(target)?;
-                    let srv = SRV::new(priority as u16, weight as u16, port as u16, target);
+                    let srv = SRV::new(
+                        in_range("srv", "priority", priority, MAX_U16)?,
+                        in_range("srv", "weight", weight, MAX_U16)?,
+                        in_range("srv", "port", port, MAX_U16)?,
+                        parse_name(target)?,
+                    );
                     st.borrow_mut()
                         .add_record(name, RecordType::SRV, RData::SRV(srv))
                 },
@@ -486,9 +518,9 @@ pub const FUNCTIONS: &[Function] = &[
         description: "Describes the SOA record of the zone: its primary name server `mname`, \
                       the mailbox `rname` of its administrator, with a dot for its `@`, and a \
                       map `params` of its timers in seconds, `refresh`, `retry`, `expire` and \
-                      `minimum`, which default to 43200, 7200, 1209600 and 3600. The \
-                      script gives no serial: dnsforge sends a changed SOA record with the \
-                      server's serial plus one.",
+                      `minimum`, each from 0 to 2147483647, which default to 43200, 7200, \
+                      1209600 and 3600. The script gives no serial: dnsforge sends a changed \
+                      SOA record with the server's serial plus one.",
         returns: None,
         register: |f| {
             let st = f.state();
@@ -497,21 +529,15 @@ pub const FUNCTIONS: &[Function] = &[
                       rname: &str,
                       params: Map|
                       -> std::result::Result<(), Box<EvalAltResult>> {
-                    let refresh = map_int(&params, "refresh", 43200)? as u32;
-                    let retry = map_int(&params, "retry", 7200)? as u32;
-                    let expire = map_int(&params, "expire", 1209600)? as u32;
-                    let minimum = map_int(&params, "minimum", 3600)? as u32;
-                    let mname = parse_name(mname)?;
-                    let rname = parse_name(rname)?;
                     // The serial is the server's: the comparison ignores this one
                     let soa = SOA::new(
-                        mname,
-                        rname,
+                        parse_name(mname)?,
+                        parse_name(rname)?,
                         0,
-                        refresh as i32,
-                        retry as i32,
-                        expire as i32,
-                        minimum,
+                        timer(&params, "refresh", 43200)?,
+                        timer(&params, "retry", 7200)?,
+                        timer(&params, "expire", 1209600)?,
+                        timer(&params, "minimum", 3600)?,
                     );
                     st.borrow_mut()
                         .add_record("@", RecordType::SOA, RData::SOA(soa))
@@ -575,14 +601,20 @@ pub fn register_builtins(engine: &mut Engine, state: SharedState) {
     }
 }
 
-/// Extract an integer from a Rhai map with a default value.
-fn map_int(map: &Map, key: &str, default: i64) -> std::result::Result<i64, Box<EvalAltResult>> {
-    match map.get(key) {
-        Some(v) => v
-            .as_int()
-            .map_err(|_| format!("SOA parameter '{key}' must be an integer").into()),
-        None => Ok(default),
-    }
+/// The timer `key` of the parameters of `soa()`, in seconds, or `default` if
+/// they leave it out.
+fn timer<T: TryFrom<i64>>(
+    params: &Map,
+    key: &str,
+    default: i64,
+) -> std::result::Result<T, Box<EvalAltResult>> {
+    let seconds = match params.get(key) {
+        Some(value) => value.as_int().map_err(|_| -> Box<EvalAltResult> {
+            format!("SOA parameter '{key}' must be an integer").into()
+        })?,
+        None => default,
+    };
+    in_range("soa", key, seconds, MAX_SECONDS)
 }
 
 #[cfg(test)]
@@ -836,6 +868,114 @@ pub(crate) mod tests {
             "{error}"
         );
         assert_eq!(records(r#"ttl(300); a("@", "192.0.2.10");"#)[0].ttl, 300);
+    }
+
+    /// Each number that a script gives: the function and the parameter that
+    /// take it, a call with `{}` in its place, and the greatest one.
+    const NUMBERS: &[(&str, &str, &str, i64)] = &[
+        (
+            "ttl",
+            "seconds",
+            r#"ttl({}); a("@", "192.0.2.10")"#,
+            2147483647,
+        ),
+        (
+            "mx",
+            "priority",
+            r#"mx("@", {}, "mail.example.com.")"#,
+            65535,
+        ),
+        (
+            "srv",
+            "priority",
+            r#"srv("_sip._tcp", {}, 1, 2, "sip.example.com.")"#,
+            65535,
+        ),
+        (
+            "srv",
+            "weight",
+            r#"srv("_sip._tcp", 1, {}, 2, "sip.example.com.")"#,
+            65535,
+        ),
+        (
+            "srv",
+            "port",
+            r#"srv("_sip._tcp", 1, 2, {}, "sip.example.com.")"#,
+            65535,
+        ),
+        (
+            "soa",
+            "refresh",
+            r#"soa("ns1.example.com.", "admin.example.com.", #{ refresh: {} })"#,
+            2147483647,
+        ),
+        (
+            "soa",
+            "retry",
+            r#"soa("ns1.example.com.", "admin.example.com.", #{ retry: {} })"#,
+            2147483647,
+        ),
+        (
+            "soa",
+            "expire",
+            r#"soa("ns1.example.com.", "admin.example.com.", #{ expire: {} })"#,
+            2147483647,
+        ),
+        (
+            "soa",
+            "minimum",
+            r#"soa("ns1.example.com.", "admin.example.com.", #{ minimum: {} })"#,
+            2147483647,
+        ),
+    ];
+
+    /// The number that the field `parameter` of `record` has.
+    fn number(record: &Record, parameter: &str) -> i64 {
+        match (&record.rdata, parameter) {
+            (_, "seconds") => record.ttl.into(),
+            (RData::MX(mx), "priority") => mx.preference().into(),
+            (RData::SRV(srv), "priority") => srv.priority().into(),
+            (RData::SRV(srv), "weight") => srv.weight().into(),
+            (RData::SRV(srv), "port") => srv.port().into(),
+            (RData::SOA(soa), "refresh") => soa.refresh().into(),
+            (RData::SOA(soa), "retry") => soa.retry().into(),
+            (RData::SOA(soa), "expire") => soa.expire().into(),
+            (RData::SOA(soa), "minimum") => soa.minimum().into(),
+            _ => panic!("{record} has no {parameter}"),
+        }
+    }
+
+    #[test]
+    fn takes_a_number_at_each_end_of_its_range() {
+        for (_, parameter, template, max) in NUMBERS {
+            for given in [0, *max] {
+                let call = template.replace("{}", &given.to_string());
+                let record = from_server(&records(&call)[0]);
+                assert_eq!(number(&record, parameter), given, "{call}");
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_a_number_outside_its_range_at_the_line_of_the_call() {
+        for (function, parameter, template, max) in NUMBERS {
+            for given in [-1, max + 1, 65536 * 65536, i64::MIN + 1, i64::MAX] {
+                let call = template.replace("{}", &given.to_string());
+                let mut engine = Engine::new();
+                register_builtins(&mut engine, SharedState::default());
+                let error = engine
+                    .run(&format!(
+                        "server(\"192.0.2.53\");\nzone(\"example.com\", \"example-key\");\n{call};"
+                    ))
+                    .expect_err(&call);
+                assert_eq!(error.position().line(), Some(3), "{call}: {error}");
+                let error = error.to_string();
+                let expected = format!(
+                    "invalid number {given} for '{parameter}' of {function}(); use 0 to {max} ("
+                );
+                assert!(error.contains(&expected), "{call}: {error}");
+            }
+        }
     }
 
     #[test]

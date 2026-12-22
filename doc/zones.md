@@ -104,11 +104,11 @@ split views ([Split views](#split-views)). dnsforge shows a view as
 
 ### `ttl(seconds)`
 
-The TTL of the records that follow, in seconds, until the next `ttl()` or
-`zone()`. It is 3600 at the start of each zone, so `ttl()` comes after the
-`zone()` that it is for, and before the first `zone()` it is an error.
-dnsforge compares TTLs too: a record whose TTL differs from the server's is
-a change.
+The TTL of the records that follow, in seconds, from 0 to 2147483647 (RFC
+2181), until the next `ttl()` or `zone()`. It is 3600 at the start of each
+zone, so `ttl()` comes after the `zone()` that it is for, and before the
+first `zone()` it is an error. dnsforge compares TTLs too: a record whose
+TTL differs from the server's is a change.
 
 Records of the same name and type form one set on the server, which has a
 single TTL. Give them the same TTL: the server keeps one for all of them,
@@ -130,8 +130,9 @@ and dnsforge shows the others as changes on every run.
 | `openpgpkey(name, key)`                     | an OPENPGPKEY record                              |
 | `soa(mname, rname, params)`                 | the SOA record of the zone                        |
 
-dnsforge doesn't check that a number is in the range of its field, such as
-0 to 65535 for a priority, a weight or a port.
+A priority, a weight and a port are numbers from 0 to 65535, and the timers
+of `soa()` are from 0 to 2147483647, as a TTL is. A number outside its
+range is an error, which `check` finds too.
 
 ### Addresses
 
@@ -159,6 +160,9 @@ mx("@", 20, "mail2.example.com.");
 txt("@", "v=spf1 mx -all");
 txt("_dmarc", "v=DMARC1; p=quarantine");
 ```
+
+The number of `mx()` is the priority, from 0 to 65535: mail goes to the host
+with the lowest first.
 
 ### Name servers and delegations
 
@@ -198,7 +202,7 @@ srv("_sip._tcp", 10, 60, 5060, "sip.example.com.");
 ```
 
 The arguments are the name, the priority, the weight, the port and the
-target.
+target. The three numbers are each from 0 to 65535.
 
 ### Certificate authorities
 
@@ -252,10 +256,10 @@ soa("ns1.example.com.", "hostmaster.example.com.", #{
 
 `soa(mname, rname, params)` describes the SOA record of the zone: the
 primary name server, the mailbox of the zone's administrator with its `@`
-written as a dot, and a map of the four timers, in seconds. Each timer
-that the map leaves out takes its default, the value shown above, so `#{}`
-gives all four.
-The record's TTL is the one that `ttl()` set last.
+written as a dot, and a map of the four timers, in seconds, from 0 to
+2147483647 each. A timer that the map leaves out takes its default, the
+value shown above, so `#{}` gives all four. The record's TTL is the one
+that `ttl()` set last.
 
 `soa()` takes no serial, and dnsforge compares the other fields and the
 TTL. A script without `soa()` leaves the SOA record as the server has it.

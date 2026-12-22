@@ -139,8 +139,9 @@ cargo test --locked
   (`diff.rs`), the collection of a zone transfer from its messages
   (`dns/axfr.rs`, without a server), the names and the TXT data of records
   (`dns/record.rs`), the names in the data of the records that the
-  functions of a script add, the types that `keep()` takes and a `ttl()`
-  before the first `zone()` (`script/builtins.rs`), the encryption of the
+  functions of a script add, the range of each number that they take, the
+  types that `keep()` takes and a `ttl()` before the first `zone()`
+  (`script/builtins.rs`), the encryption of the
   keystore, with a blob that older crates encrypted and that a keystore on
   disk may still hold, and the lines of it that can't be read
   (`keystore.rs`), `import` from the folder of the file

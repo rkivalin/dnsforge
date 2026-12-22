@@ -98,6 +98,13 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   at such a `ttl()`. Take it out to leave the records as they are, or write
   it after each `zone()` whose records should have that TTL, which changes
   them on the server ([`ttl(seconds)`](zones.md#ttlseconds)).
+- **A number outside the range of its field is an error.** 0.x took it, and
+  sent the server what the field could hold of it, such as 4294967295 for
+  `ttl(-1)` and 10 for a priority of 65546. `dnsforge check` fails at each
+  such number. Write a TTL, and each timer of `soa()`, from 0 to
+  2147483647, and the priority of `mx()` and the priority, the weight and
+  the port of `srv()` from 0 to 65535. The next `apply` changes each record
+  whose number on the server is another ([Records](zones.md#records)).
 - **Every line of the keystore has to be one that dnsforge can read.** 0.x
   found a secret that isn't base64 only when a zone used its key. Now
   `apply` and every `key` command stop at such a line, whichever key they

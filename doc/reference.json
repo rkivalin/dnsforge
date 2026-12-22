@@ -183,7 +183,7 @@
         },
         {
           "cells": {
-            "description": "Sets the TTL of the records that follow, in seconds, up to the next `ttl()` or `zone()`. It needs a `zone()` before it.",
+            "description": "Sets the TTL of the records that follow, in seconds from 0 to 2147483647, up to the next `ttl()` or `zone()`. It needs a `zone()` before it.",
             "signatures": [
               "ttl(seconds)"
             ]
@@ -219,7 +219,7 @@
         },
         {
           "cells": {
-            "description": "Adds an MX record of `name`, which sends its mail to the host `target`. Mail goes to the hosts of the lowest `priority` first.",
+            "description": "Adds an MX record of `name`, which sends its mail to the host `target`. Mail goes to the hosts of the lowest `priority` first, which is from 0 to 65535.",
             "signatures": [
               "mx(name, priority, target)"
             ]
@@ -250,7 +250,7 @@
         },
         {
           "cells": {
-            "description": "Adds an SRV record of `name`, which offers the service at `port` of the host `target`. Clients try the hosts of the lowest `priority` first, and share those of one priority by their `weight`.",
+            "description": "Adds an SRV record of `name`, which offers the service at `port` of the host `target`. Clients try the hosts of the lowest `priority` first, and share those of one priority by their `weight`. The three numbers are from 0 to 65535.",
             "signatures": [
               "srv(name, priority, weight, port, target)"
             ]
@@ -277,7 +277,7 @@
         },
         {
           "cells": {
-            "description": "Describes the SOA record of the zone: its primary name server `mname`, the mailbox `rname` of its administrator, with a dot for its `@`, and a map `params` of its timers in seconds, `refresh`, `retry`, `expire` and `minimum`, which default to 43200, 7200, 1209600 and 3600. The script gives no serial: dnsforge sends a changed SOA record with the server's serial plus one.",
+            "description": "Describes the SOA record of the zone: its primary name server `mname`, the mailbox `rname` of its administrator, with a dot for its `@`, and a map `params` of its timers in seconds, `refresh`, `retry`, `expire` and `minimum`, each from 0 to 2147483647, which default to 43200, 7200, 1209600 and 3600. The script gives no serial: dnsforge sends a changed SOA record with the server's serial plus one.",
             "signatures": [
               "soa(mname, rname, params)"
             ]

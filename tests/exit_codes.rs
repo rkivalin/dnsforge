@@ -277,6 +277,20 @@ fn check_of_a_wrong_file_exits_with_1() {
 }
 
 #[test]
+fn check_of_a_number_outside_its_range_exits_with_1_and_names_the_line() {
+    let sandbox = Sandbox::new("check-number");
+    let script = "server(\"192.0.2.53\");\nzone(\"example.com\", \"example-key\");\nttl(-1);\n";
+    fs::write(sandbox.root.join("example.com.rhai"), script).unwrap();
+    let output = sandbox.run(1, &["check", "example.com.rhai"], "");
+    assert_eq!(output.stdout, "");
+    assert_eq!(
+        output.stderr,
+        "Error: script error in example.com.rhai: Runtime error: invalid number -1 for \
+         'seconds' of ttl(); use 0 to 2147483647 (line 3, position 1)\n"
+    );
+}
+
+#[test]
 fn check_of_files_that_import_each_other_exits_with_1_and_names_them() {
     let sandbox = Sandbox::new("check-cycle");
     for (file, script) in [
