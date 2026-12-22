@@ -94,8 +94,10 @@ count. Each user has a keystore of their own, and a dnsforge that runs with
 
 `dnsforge key add` creates the file, and its folder, with the first key.
 Each time it writes the file, `key add` and `key remove` alike, dnsforge
-gives it the mode `0600`, so that only its owner may read and write it. The
-folder gets the default mode of the user's new folders.
+gives it the mode `0600`, so that only its owner may read and write it. It
+creates the folder with the mode `0700`, for its owner alone too. A folder
+that exists keeps the mode that it has: one that an older dnsforge created
+has the default mode of the user's new folders, and `chmod 700` changes it.
 
 The file has a line for each key, with five fields separated by colons:
 

@@ -3,8 +3,9 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::{env, fs, process, thread};
 
@@ -21,6 +22,7 @@ const SECRET_BASE64: &str = "YW4gZXhhbXBsZSBzZWNyZXQgb2YgMzIgYnl0ZXMgLi4=";
 unsafe extern "C" {
     /// The function of the C library, which the standard library links.
     safe fn setsid() -> i32;
+    safe fn umask(mask: u32) -> u32;
 }
 
 /// What a run of dnsforge printed.
@@ -71,16 +73,20 @@ impl Sandbox {
         fs::write(self.root.join("example.com.rhai"), script).unwrap();
     }
 
-    /// Runs dnsforge in the directory, with `input` on its standard input
-    /// and no terminal to ask on, and fails unless it exits with `code`.
+    /// Runs dnsforge in the directory, with `input` on its standard input,
+    /// no terminal to ask on and a umask that takes no permission away, and
+    /// fails unless it exits with `code`.
     #[track_caller]
     fn run(&self, code: i32, args: &[&str], input: &str) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_dnsforge"));
-        // SAFETY: setsid is safe to call between fork and exec.
+        // SAFETY: umask and setsid are safe to call between fork and exec.
         unsafe {
-            command.pre_exec(|| match setsid() {
-                -1 => Err(io::Error::last_os_error()),
-                _ => Ok(()),
+            command.pre_exec(|| {
+                umask(0);
+                match setsid() {
+                    -1 => Err(io::Error::last_os_error()),
+                    _ => Ok(()),
+                }
             });
         }
         let mut child = command
@@ -121,6 +127,11 @@ fn key_file() -> String {
     format!(
         "key \"example-key\" {{\n\talgorithm hmac-sha256;\n\tsecret \"{SECRET_BASE64}\";\n}};\n"
     )
+}
+
+/// The permissions of a file or a folder.
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
 impl Drop for Sandbox {
@@ -509,6 +520,22 @@ fn key_add_refuses_a_name_that_a_line_of_the_keystore_cannot_hold() {
         );
         assert!(!sandbox.keystore().exists(), "{name:?}");
     }
+}
+
+#[test]
+fn key_add_creates_the_folder_of_the_keystore_for_its_owner_alone() {
+    let sandbox = Sandbox::new("key-folder");
+    let keystore = sandbox.keystore();
+    let folder = keystore.parent().unwrap();
+
+    sandbox.run(0, &["key", "add", "--no-password"], &key_file());
+    assert_eq!(format!("{:o}", mode(folder)), "700");
+    assert_eq!(format!("{:o}", mode(&keystore)), "600");
+
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o750)).unwrap();
+    let args = ["key", "add", "--no-password", "--name", "example-net"];
+    sandbox.run(0, &args, &key_file());
+    assert_eq!(format!("{:o}", mode(folder)), "750");
 }
 
 #[test]

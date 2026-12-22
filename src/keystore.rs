@@ -334,11 +334,29 @@ fn parse_line(line: &str) -> std::result::Result<KeyEntry, &'static str> {
     })
 }
 
+/// Create the folder of the keys file, for its owner alone, and those that
+/// lead to it with the default mode. A folder that exists stays as it is.
+fn create_folder(folder: &Path) -> Result<()> {
+    if let Some(parent) = folder.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(folder)?;
+    Ok(())
+}
+
 /// Write all lines to the keys file (atomically via rename).
 fn write_lines(lines: &[Line]) -> Result<()> {
     let path = keys_file_path()?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+    if let Some(folder) = path.parent() {
+        create_folder(folder)?;
     }
 
     let mut content = String::new();
