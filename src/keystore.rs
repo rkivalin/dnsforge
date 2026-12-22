@@ -27,7 +27,7 @@ pub struct TsigKey {
 }
 
 /// A key entry as stored in the keys file.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct KeyEntry {
     name: String,
     tsig_name: String,
@@ -46,6 +46,12 @@ struct Line {
 }
 
 impl Line {
+    /// Whether dnsforge reads the line back as the key that it has.
+    fn holds_its_key(&self) -> bool {
+        let line = self.text.trim();
+        !line.contains(['\n', '\r']) && !is_skipped(line) && parse_line(line).ok() == self.key
+    }
+
     /// Whether the line has the key of that reference name.
     fn is_key(&self, name: &str) -> bool {
         self.key.as_ref().is_some_and(|key| key.name == name)
@@ -188,39 +194,41 @@ pub fn add_key(
         return Err(Error::Key(format!("key '{ref_name}' already exists")));
     }
 
-    let password = if no_password {
-        String::new()
-    } else {
-        prompt_new_password("Encryption password (empty for none): ")?
-    };
-
-    let (encrypted, data) = if password.is_empty() {
-        (false, BASE64.encode(&parsed.secret))
-    } else {
-        let password2 = prompt_new_password("Confirm password: ")?;
-        if password != password2 {
-            return Err(Error::Key("passwords do not match".to_string()));
-        }
-        (true, encrypt_secret(&parsed.secret, &password)?)
-    };
-
-    let entry = KeyEntry {
-        name: ref_name.to_string(),
-        tsig_name: parsed.tsig_name.clone(),
-        algorithm: parsed.algorithm.clone(),
-        encrypted,
-        data,
-    };
-
-    lines.push(entry.into());
-    write_lines(&lines)?;
-
-    Ok(KeyInfo {
+    let mut entry = KeyEntry {
         name: ref_name.to_string(),
         tsig_name: parsed.tsig_name,
         algorithm: parsed.algorithm,
-        encrypted,
-    })
+        encrypted: false,
+        data: BASE64.encode(&parsed.secret),
+    };
+    if !Line::from(entry.clone()).holds_its_key() {
+        return Err(Error::Key(format!(
+            "the keystore can't hold the key '{}' (tsig: {}, {}): none of the three may be empty \
+             or have a colon or a line break, and the name may not begin with a space, '#' or '//'",
+            entry.name, entry.tsig_name, entry.algorithm
+        )));
+    }
+
+    if !no_password {
+        let password = prompt_new_password("Encryption password (empty for none): ")?;
+        if !password.is_empty() {
+            if password != prompt_new_password("Confirm password: ")? {
+                return Err(Error::Key("passwords do not match".to_string()));
+            }
+            entry.encrypted = true;
+            entry.data = encrypt_secret(&parsed.secret, &password)?;
+        }
+    }
+
+    let info = KeyInfo {
+        name: entry.name.clone(),
+        tsig_name: entry.tsig_name.clone(),
+        algorithm: entry.algorithm.clone(),
+        encrypted: entry.encrypted,
+    };
+    lines.push(entry.into());
+    write_lines(&lines)?;
+    Ok(info)
 }
 
 /// Ask on the terminal for the password of a key that is being added.
@@ -260,7 +268,7 @@ fn read_lines() -> Result<Vec<Line>> {
 
     for (lineno, text) in content.lines().enumerate() {
         let line = text.trim();
-        if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+        if is_skipped(line) {
             lines.push(Line {
                 text: text.to_string(),
                 key: None,
@@ -278,6 +286,11 @@ fn read_lines() -> Result<Vec<Line>> {
     }
 
     Ok(lines)
+}
+
+/// Whether a line of the keys file, trimmed, is a comment or empty.
+fn is_skipped(line: &str) -> bool {
+    line.is_empty() || line.starts_with('#') || line.starts_with("//")
 }
 
 /// Parse a line of the keys file that has a key. The error says what is wrong

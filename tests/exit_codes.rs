@@ -488,6 +488,30 @@ fn line_that_cannot_be_read_exits_with_1_and_is_named_without_its_secret() {
 }
 
 #[test]
+fn key_add_refuses_a_name_that_a_line_of_the_keystore_cannot_hold() {
+    let sandbox = Sandbox::new("key-name");
+    for name in [
+        "",
+        "example:key",
+        "example\nkey",
+        " example-key",
+        "#key",
+        "//key",
+    ] {
+        let args = ["key", "add", "--no-password", "--name", name];
+        let output = sandbox.run(1, &args, &key_file());
+        assert!(
+            output
+                .stderr
+                .starts_with("Error: key error: the keystore can't hold the key '"),
+            "{name:?}: {}",
+            output.stderr
+        );
+        assert!(!sandbox.keystore().exists(), "{name:?}");
+    }
+}
+
+#[test]
 fn help_and_version_exit_with_0() {
     let sandbox = Sandbox::new("help");
     for args in [

@@ -48,6 +48,7 @@ with `script error in` and the name of the file.
 | `key error: failed to read password: No such device or address (os error 6); --no-password stores the key without encryption` | `key add` has no terminal to ask on. Run it on one, or give it `--no-password` ([Without a prompt](keys.md#without-a-prompt)). |
 | `key error: decryption failed (wrong password?)` | The password isn't the key's. The run stops before any zone is read. |
 | `key error: key '…' already exists` | `key add` found the name in the keystore. Remove the key first, or store the new one under another with `--name`. |
+| `key error: the keystore can't hold the key '…' (tsig: …, …): …` | The name that `--name` gives, or the name or the algorithm of the key file, is empty or has a character that a line of the keystore has no place for, such as a colon. Give the key another name with `--name`. |
 | `key error: passwords do not match` | The two passwords that `key add` asked for differ. Nothing is stored. |
 | `key error: missing key name in BIND key file` | The key file isn't one key in BIND's format, with `key`, `algorithm` and `secret` each on a line of its own. The same with `missing algorithm` or `missing secret`. |
 | `key error: invalid base64 in key secret: …` | The secret of the key file isn't base64. |

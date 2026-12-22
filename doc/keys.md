@@ -49,7 +49,8 @@ any algorithm, but signs only with `hmac-sha256`, `hmac-sha384` and
 `hmac-sha512`, and stops at the first use of a key with another.
 
 A name that the keystore already has is refused. To replace a key, remove
-it first.
+it first. So is a name that a line of the keystore can't hold, such as one
+with a colon ([Where the keystore is](#where-the-keystore-is)).
 
 ## Listing keys
 
