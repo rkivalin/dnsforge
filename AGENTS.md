@@ -59,7 +59,10 @@ and changes with it, as [The reference](#the-reference) says.
 - `dns/axfr.rs` reads a zone over TCP, across as many messages as the
   server sends, up to the closing SOA record. `dns/update.rs` sends the
   changes of a zone as one update over TCP, with no prerequisite on what
-  the zone holds, and turns the server's answer into an error.
+  the zone holds, and turns the server's answer into an error. The update
+  has the changes in the order that `diff.rs` gives them and `display.rs`
+  prints, deletions first, but for the name servers that leave the zone
+  itself, which it deletes last.
   `dns/tsig.rs` signs every message with the zone's key, the transfer too,
   as a server whose views are chosen by the key needs: HMAC-SHA256, -SHA384
   or -SHA512, with 300 seconds of fudge. Each connection has a timeout of
@@ -139,9 +142,9 @@ cargo test --locked
   read `doc/` and `examples/`. They cover the comparison of records
   (`diff.rs`), the collection of a zone transfer from its messages
   (`dns/axfr.rs`, without a server), the name of the key in a signature
-  (`dns/tsig.rs`), the message for each answer to an update
-  (`dns/update.rs`), the names and the TXT data of records
-  (`dns/record.rs`), the names in the data of the records that the
+  (`dns/tsig.rs`), the order of the changes in an update and the message
+  for each answer to one (`dns/update.rs`), the names and the TXT data of
+  records (`dns/record.rs`), the names in the data of the records that the
   functions of a script add, the range of each number that they take, the
   timers of `soa()`, the types that `keep()` takes and a `ttl()` before the
   first `zone()` (`script/builtins.rs`), the encryption of the keystore,
@@ -163,9 +166,9 @@ cargo test --locked
   transfer with a zone of one address, an update by accepting it, or by
   refusing it in one test, without a look at its changes, and a request
   that another key signed by refusing it.
-- No test runs dnsforge against a real server, checks what an update sends,
-  asks for a password, or checks what else a function of a script adds: a
-  change to those is tried against the DNS server of
+- No test runs dnsforge against a real server, checks what a server makes
+  of an update, asks for a password, or checks what else a function of a
+  script adds: a change to those is tried against the DNS server of
   [Trying it locally](#trying-it-locally).
 
 ### The reference

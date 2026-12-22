@@ -10,7 +10,7 @@ use hickory_proto::rr::{DNSClass, Name, Record, RecordType};
 use hickory_proto::tcp::TcpClientStream;
 use hickory_proto::xfer::DnsHandle;
 
-use crate::dns::record::Change;
+use crate::dns::record::{self, Change};
 use crate::error::{Error, Result};
 
 /// Apply a set of changes to a DNS zone via RFC 2136 dynamic update.
@@ -24,6 +24,7 @@ pub async fn apply_changes(
         return Ok(());
     }
 
+    let message = update_message(zone, changes)?;
     let timeout = Duration::from_secs(30);
 
     let (stream, sender) = TcpClientStream::new::<hickory_proto::runtime::TokioRuntimeProvider>(
@@ -41,42 +42,6 @@ pub async fn apply_changes(
         let _ = bg.await;
     });
 
-    let zone_name = Name::from_ascii(zone)
-        .map_err(|e| Error::Dns(format!("invalid zone name '{zone}': {e}")))?;
-
-    // Build a single RFC 2136 update message with all changes
-    let mut message = Message::new();
-    message
-        .set_id(0)
-        .set_message_type(MessageType::Query)
-        .set_op_code(OpCode::Update)
-        .set_recursion_desired(false);
-
-    let mut zone_query = Query::new();
-    zone_query
-        .set_name(zone_name.clone())
-        .set_query_class(DNSClass::IN)
-        .set_query_type(RecordType::SOA);
-    message.add_zone(zone_query);
-
-    for change in changes {
-        match change {
-            Change::Delete(rec) => {
-                let name = Name::from_ascii(&rec.name)
-                    .map_err(|e| Error::Dns(format!("invalid record name '{}': {e}", rec.name)))?;
-                let mut record = Record::from_rdata(name, 0, rec.rdata.clone());
-                record.set_dns_class(DNSClass::NONE);
-                message.add_update(record);
-            }
-            Change::Add(rec) => {
-                let name = Name::from_ascii(&rec.name)
-                    .map_err(|e| Error::Dns(format!("invalid record name '{}': {e}", rec.name)))?;
-                let record = Record::from_rdata(name, rec.ttl, rec.rdata.clone());
-                message.add_update(record);
-            }
-        }
-    }
-
     // Send the update
     use futures_core::Stream;
     use std::pin::Pin;
@@ -92,6 +57,72 @@ pub async fn apply_changes(
 
     bg_handle.abort();
     Ok(())
+}
+
+/// Builds the one update that makes all the changes of a zone.
+fn update_message(zone: &str, changes: &[Change]) -> Result<Message> {
+    let zone_name = Name::from_ascii(zone)
+        .map_err(|e| Error::Dns(format!("invalid zone name '{zone}': {e}")))?;
+
+    let mut message = Message::new();
+    message
+        .set_id(0)
+        .set_message_type(MessageType::Query)
+        .set_op_code(OpCode::Update)
+        .set_recursion_desired(false);
+
+    let mut zone_query = Query::new();
+    zone_query
+        .set_name(zone_name.clone())
+        .set_query_class(DNSClass::IN)
+        .set_query_type(RecordType::SOA);
+    message.add_zone(zone_query);
+
+    // A server makes the changes in the order of the update (RFC 2136, section
+    // 3.4.2). They stay in the order of the comparison, deletions first, as a
+    // CNAME record and the other records of its name can't be there together.
+    // Only a name server that leaves the zone goes after the additions: a
+    // server ignores the deletion of the last NS record of the zone itself.
+    // One whose record is added again, with another TTL, is still deleted
+    // first, as a deletion matches the data alone and would undo the addition.
+    let mut last = Vec::new();
+    for change in changes {
+        match change {
+            Change::Delete(rec) => {
+                let name = record_name(rec)?;
+                let leaves_zone = rec.rtype == RecordType::NS
+                    && name.eq_ignore_root(&zone_name)
+                    && !is_added_again(rec, changes);
+                let mut record = Record::from_rdata(name, 0, rec.rdata.clone());
+                record.set_dns_class(DNSClass::NONE);
+                if leaves_zone {
+                    last.push(record);
+                } else {
+                    message.add_update(record);
+                }
+            }
+            Change::Add(rec) => {
+                let record = Record::from_rdata(record_name(rec)?, rec.ttl, rec.rdata.clone());
+                message.add_update(record);
+            }
+        }
+    }
+    message.add_updates(last);
+
+    Ok(message)
+}
+
+fn record_name(rec: &record::Record) -> Result<Name> {
+    Name::from_ascii(&rec.name)
+        .map_err(|e| Error::Dns(format!("invalid record name '{}': {e}", rec.name)))
+}
+
+/// Whether `changes` add a record with the name and the data of `deleted`.
+fn is_added_again(deleted: &record::Record, changes: &[Change]) -> bool {
+    changes.iter().any(|change| {
+        matches!(change, Change::Add(added)
+            if added.name.eq_ignore_ascii_case(&deleted.name) && added.rdata == deleted.rdata)
+    })
 }
 
 /// Turns the response code of an update into an error. A server has nothing but
@@ -117,6 +148,208 @@ fn check_update_response(code: ResponseCode) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diff::compute_changes;
+    use crate::dns::record::format_rdata;
+    use hickory_proto::rr::RData;
+    use hickory_proto::rr::rdata::{A, CNAME, NS, SOA};
+
+    fn rec(name: &str, ttl: u32, rdata: RData) -> record::Record {
+        record::Record {
+            name: name.to_string(),
+            ttl,
+            rtype: rdata.record_type(),
+            rdata,
+        }
+    }
+
+    fn a(name: &str, ttl: u32, addr: &str) -> record::Record {
+        rec(name, ttl, RData::A(A(addr.parse().unwrap())))
+    }
+
+    fn ns(name: &str, ttl: u32, target: &str) -> record::Record {
+        rec(name, ttl, RData::NS(NS(Name::from_ascii(target).unwrap())))
+    }
+
+    fn cname(name: &str, ttl: u32, target: &str) -> record::Record {
+        let target = Name::from_ascii(target).unwrap();
+        rec(name, ttl, RData::CNAME(CNAME(target)))
+    }
+
+    fn soa(serial: u32, minimum: u32) -> record::Record {
+        let name = |name| Name::from_ascii(name).unwrap();
+        let data = SOA::new(
+            name("ns1.example.com."),
+            name("hostmaster.example.com."),
+            serial,
+            43200,
+            7200,
+            1209600,
+            minimum,
+        );
+        rec("example.com.", 3600, RData::SOA(data))
+    }
+
+    /// The changes from `current` to `desired` in the order in which the
+    /// update of the zone `example.com` has them: `-` and `+`, the name, the
+    /// TTL of an addition, the type and the data.
+    fn update(current: &[record::Record], desired: &[record::Record]) -> Vec<String> {
+        let changes = compute_changes(desired, current, &[]);
+        let message = update_message("example.com", &changes).unwrap();
+        assert_eq!(message.updates().len(), changes.len());
+        message
+            .updates()
+            .iter()
+            .map(|record| {
+                let sign = match record.dns_class() {
+                    DNSClass::NONE => {
+                        assert_eq!(record.ttl(), 0);
+                        "-".to_string()
+                    }
+                    DNSClass::IN => format!("+ {}", record.ttl()),
+                    class => panic!("unexpected class {class}"),
+                };
+                format!(
+                    "{sign} {} {} {}",
+                    record.name(),
+                    record.record_type(),
+                    format_rdata(record.data())
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn deletes_the_name_servers_that_leave_the_zone_after_the_additions() {
+        assert_eq!(
+            update(
+                &[
+                    ns("example.com.", 3600, "ns1.example.com."),
+                    ns("example.com.", 3600, "ns2.example.com."),
+                    a("ns1.example.com.", 3600, "192.0.2.1"),
+                    a("ns2.example.com.", 3600, "192.0.2.2"),
+                ],
+                &[
+                    ns("example.com.", 3600, "ns3.example.com."),
+                    ns("example.com.", 3600, "ns4.example.com."),
+                    a("ns3.example.com.", 3600, "192.0.2.3"),
+                    a("ns4.example.com.", 3600, "192.0.2.4"),
+                ],
+            ),
+            [
+                "- ns1.example.com. A 192.0.2.1",
+                "- ns2.example.com. A 192.0.2.2",
+                "+ 3600 example.com. NS ns3.example.com.",
+                "+ 3600 example.com. NS ns4.example.com.",
+                "+ 3600 ns3.example.com. A 192.0.2.3",
+                "+ 3600 ns4.example.com. A 192.0.2.4",
+                "- example.com. NS ns1.example.com.",
+                "- example.com. NS ns2.example.com.",
+            ],
+        );
+    }
+
+    #[test]
+    fn deletes_a_name_server_that_stays_with_another_ttl_before_it_is_added() {
+        assert_eq!(
+            update(
+                &[
+                    ns("example.com.", 3600, "ns1.example.net."),
+                    ns("example.com.", 3600, "ns2.example.net."),
+                ],
+                &[
+                    ns("example.com.", 7200, "ns2.example.net."),
+                    ns("example.com.", 7200, "ns3.example.net."),
+                ],
+            ),
+            [
+                "- example.com. NS ns2.example.net.",
+                "+ 7200 example.com. NS ns2.example.net.",
+                "+ 7200 example.com. NS ns3.example.net.",
+                "- example.com. NS ns1.example.net.",
+            ],
+        );
+    }
+
+    #[test]
+    fn deletes_the_name_servers_of_a_delegation_before_the_additions() {
+        assert_eq!(
+            update(
+                &[ns("lab.example.com.", 3600, "ns1.example.net.")],
+                &[ns("lab.example.com.", 3600, "ns2.example.net.")],
+            ),
+            [
+                "- lab.example.com. NS ns1.example.net.",
+                "+ 3600 lab.example.com. NS ns2.example.net.",
+            ],
+        );
+        assert_eq!(
+            update(
+                &[ns("lab.example.com.", 3600, "ns1.example.net.")],
+                &[cname("lab.example.com.", 3600, "www.example.net.")],
+            ),
+            [
+                "- lab.example.com. NS ns1.example.net.",
+                "+ 3600 lab.example.com. CNAME www.example.net.",
+            ],
+        );
+    }
+
+    #[test]
+    fn deletes_what_a_name_had_before_a_cname_record_and_back() {
+        let address = [a("www.example.com.", 3600, "192.0.2.1")];
+        let alias = [cname("www.example.com.", 3600, "example.net.")];
+        assert_eq!(
+            update(&address, &alias),
+            [
+                "- www.example.com. A 192.0.2.1",
+                "+ 3600 www.example.com. CNAME example.net.",
+            ],
+        );
+        assert_eq!(
+            update(&alias, &address),
+            [
+                "- www.example.com. CNAME example.net.",
+                "+ 3600 www.example.com. A 192.0.2.1",
+            ],
+        );
+    }
+
+    #[test]
+    fn deletes_a_record_before_it_is_added_with_another_ttl_or_other_data() {
+        assert_eq!(
+            update(
+                &[
+                    a("www.example.com.", 3600, "192.0.2.1"),
+                    a("www.example.com.", 3600, "192.0.2.2"),
+                    a("mail.example.com.", 3600, "192.0.2.3"),
+                ],
+                &[
+                    a("www.example.com.", 7200, "192.0.2.1"),
+                    a("www.example.com.", 7200, "192.0.2.2"),
+                    a("mail.example.com.", 3600, "192.0.2.4"),
+                ],
+            ),
+            [
+                "- www.example.com. A 192.0.2.1",
+                "- www.example.com. A 192.0.2.2",
+                "- mail.example.com. A 192.0.2.3",
+                "+ 7200 www.example.com. A 192.0.2.1",
+                "+ 7200 www.example.com. A 192.0.2.2",
+                "+ 3600 mail.example.com. A 192.0.2.4",
+            ],
+        );
+    }
+
+    #[test]
+    fn deletes_the_soa_record_before_the_new_one() {
+        assert_eq!(
+            update(&[soa(7, 3600)], &[soa(0, 300)]),
+            [
+                "- example.com. SOA ns1.example.com. hostmaster.example.com. 7 43200 7200 1209600 3600",
+                "+ 3600 example.com. SOA ns1.example.com. hostmaster.example.com. 8 43200 7200 1209600 300",
+            ],
+        );
+    }
 
     #[test]
     fn says_of_each_response_code_what_the_server_answered() {

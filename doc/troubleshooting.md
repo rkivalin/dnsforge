@@ -108,7 +108,7 @@ BIND answers `REFUSED` for each of these, and its log tells them apart:
 | `update failed: dynamic update temporarily disabled because the zone is frozen.` | `rndc freeze` stopped the updates of the zone, and `rndc thaw` takes them up again ([The zone's file and its serial](server.md#the-zones-file-and-its-serial)). |
 | `…/MX '…' has no address records (A or AAAA)` | An MX record that the update adds names a host in the zone that has no address. Add its `a()` or `aaaa()`, or correct the name. |
 | `…/MX '…' is a CNAME (illegal)` | An MX record names an alias. Name the host that the alias stands for, or give the name an address in place of the CNAME record. |
-| `update rejected: post update name server sanity check failed` | An NS record of the zone itself names a host in the zone that would have no address, or a CNAME record. Add the `a()` or `aaaa()` of each such name server. The update may also delete the address of one that the zone keeps: with `attempt to delete last NS ignored` before it in the log, the update replaces all the name servers of the zone, and BIND keeps the last of the old ones. Leave its address in the zone file, apply twice, and take the address out after that. |
+| `update rejected: post update name server sanity check failed` | An NS record of the zone itself names a host in the zone that would have no address, or a CNAME record. Add the `a()` or `aaaa()` of each such name server. Where the zone file has no NS record of the zone itself, BIND keeps the last one that the zone had, logs `attempt to delete last NS ignored`, and refuses an update that deletes the address of that one: list the zone's NS records ([Name servers and delegations](zones.md#name-servers-and-delegations)). |
 | `…: bad owner name (check-names)` | The name of an A, AAAA or MX record isn't a host name, such as one with an underscore. |
 | `…: bad name (check-names)` | The same for the host that an MX, NS or SRV record names. |
 
@@ -125,9 +125,9 @@ The server applied the update in a way that differs from the zone file:
   ([The SOA record](zones.md#the-soa-record)).
 - **Records of one name and type with different TTLs.** The server keeps
   one TTL for all of them ([`ttl(seconds)`](zones.md#ttlseconds)).
-- **No NS record for the zone, or not all of them.** BIND keeps the last NS
-  record of a zone, and logs `attempt to delete last NS ignored`. List the
-  zone's NS records ([Name servers and
+- **No NS record for the zone in its file.** BIND keeps the last NS record
+  of a zone, and logs `attempt to delete last NS ignored`. List the zone's
+  NS records ([Name servers and
   delegations](zones.md#name-servers-and-delegations)).
 - **A CNAME record beside other records of its name.** A name with a CNAME
   record has no others, and the zone itself, `@`, can't have one, as it has
