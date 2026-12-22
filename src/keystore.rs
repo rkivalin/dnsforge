@@ -127,7 +127,14 @@ pub fn load_key(name: &str, pw_cache: &mut PasswordCache) -> Result<TsigKey> {
 }
 
 /// Import a key from a BIND key file (or stdin). Returns the stored key info.
-pub fn add_key(file: Option<&Path>, name_override: Option<&str>) -> Result<KeyInfo> {
+///
+/// With `no_password`, the key is stored without encryption. Otherwise the
+/// password to encrypt it with is read from the terminal.
+pub fn add_key(
+    file: Option<&Path>,
+    name_override: Option<&str>,
+    no_password: bool,
+) -> Result<KeyInfo> {
     let content = match file {
         Some(p) if p.to_str() != Some("-") => fs::read_to_string(p)?,
         _ => {
@@ -146,15 +153,16 @@ pub fn add_key(file: Option<&Path>, name_override: Option<&str>) -> Result<KeyIn
         return Err(Error::Key(format!("key '{ref_name}' already exists")));
     }
 
-    // Prompt for encryption password
-    let password = rpassword::prompt_password("Encryption password (empty for none): ")
-        .map_err(|e| Error::Key(format!("failed to read password: {e}")))?;
+    let password = if no_password {
+        String::new()
+    } else {
+        prompt_new_password("Encryption password (empty for none): ")?
+    };
 
     let (encrypted, data) = if password.is_empty() {
         (false, BASE64.encode(&parsed.secret))
     } else {
-        let password2 = rpassword::prompt_password("Confirm password: ")
-            .map_err(|e| Error::Key(format!("failed to read password: {e}")))?;
+        let password2 = prompt_new_password("Confirm password: ")?;
         if password != password2 {
             return Err(Error::Key("passwords do not match".to_string()));
         }
@@ -177,6 +185,15 @@ pub fn add_key(file: Option<&Path>, name_override: Option<&str>) -> Result<KeyIn
         tsig_name: parsed.tsig_name,
         algorithm: parsed.algorithm,
         encrypted,
+    })
+}
+
+/// Ask on the terminal for the password of a key that is being added.
+fn prompt_new_password(prompt: &str) -> Result<String> {
+    rpassword::prompt_password(prompt).map_err(|e| {
+        Error::Key(format!(
+            "failed to read password: {e}; --no-password stores the key without encryption"
+        ))
     })
 }
 

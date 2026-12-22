@@ -62,8 +62,12 @@ async fn main() -> anyhow::Result<()> {
         }
 
         Command::Key { action } => match action {
-            KeyAction::Add { file, name } => {
-                let info = keystore::add_key(file.as_deref(), name.as_deref())?;
+            KeyAction::Add {
+                file,
+                name,
+                no_password,
+            } => {
+                let info = keystore::add_key(file.as_deref(), name.as_deref(), no_password)?;
                 if info.name != info.tsig_name {
                     eprintln!(
                         "Imported key '{}' (tsig: {}, {}{})",

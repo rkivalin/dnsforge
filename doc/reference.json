@@ -91,6 +91,10 @@
                 "help": "Override the reference name (default: TSIG key name from file)",
                 "long": "name",
                 "value_name": "NAME"
+              },
+              {
+                "help": "Store the key without encryption and ask for no password",
+                "long": "no-password"
               }
             ],
             "name": "add"

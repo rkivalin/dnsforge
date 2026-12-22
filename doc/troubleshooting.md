@@ -44,7 +44,8 @@ with `script error in` and the name of the file.
 | The message says | What it means and what to do |
 | ---------------- | ---------------------------- |
 | `key … not found in …/dnsforge/keys.txt` | The keystore has no key of the name that `zone()` gives, or that `key remove` names. `dnsforge key list` lists the names, and the path is the keystore that this user has ([Where the keystore is](keys.md#where-the-keystore-is)). |
-| `key error: failed to read password: No such device or address (os error 6)` | dnsforge has no terminal to ask on: an encrypted key in a run from cron or CI, or `key add` without a terminal ([Without a prompt](keys.md#without-a-prompt)). |
+| `key error: failed to read password: No such device or address (os error 6)` | dnsforge has no terminal to ask on for the password of an encrypted key, as in a run from cron or CI, which needs a key stored without a password ([Without a prompt](keys.md#without-a-prompt)). |
+| `key error: failed to read password: No such device or address (os error 6); --no-password stores the key without encryption` | `key add` has no terminal to ask on. Run it on one, or give it `--no-password` ([Without a prompt](keys.md#without-a-prompt)). |
 | `key error: decryption failed (wrong password?)` | The password isn't the key's. The run stops before any zone is read. |
 | `key error: key '…' already exists` | `key add` found the name in the keystore. Remove the key first, or store the new one under another with `--name`. |
 | `key error: passwords do not match` | The two passwords that `key add` asked for differ. Nothing is stored. |

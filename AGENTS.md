@@ -147,17 +147,18 @@ cargo test --locked
 - `tests/exit_codes.rs` runs the binary and checks each exit code of
   "Exit codes" in `doc/running.md`, with what goes to the standard output
   and the standard error: `check`, `apply` with and without `--dry-run`,
-  `key list`, `key remove`, `--help`, `--version` and wrong command lines.
-  Each run has an empty environment but for `HOME` and `XDG_DATA_HOME` in a
-  temporary directory, which holds its keystore, so the user's own is never
-  read. The server of these tests is a thread that listens on `127.0.0.1`
-  and answers signed requests: a transfer with a zone of one address, and
-  an update by accepting it, without a look at its changes.
+  `key list`, `key add --no-password`, `key remove`, `--help`, `--version`
+  and wrong command lines. Each run has no terminal, so that a question for
+  a password fails rather than waits, and an empty environment but for
+  `HOME` and `XDG_DATA_HOME` in a temporary directory, which holds its
+  keystore, so the user's own is never read. The server of these tests is a
+  thread that listens on `127.0.0.1` and answers signed requests: a
+  transfer with a zone of one address, and an update by accepting it,
+  without a look at its changes.
 - No test runs dnsforge against a real server, checks what an update sends,
-  has the server refuse one, reads a BIND key file, runs `key add`, asks
-  for a password, or checks what else a function of a script adds: a change
-  to those is tried against the DNS server of
-  [Trying it locally](#trying-it-locally).
+  has the server refuse one, asks for a password, or checks what else a
+  function of a script adds: a change to those is tried against the DNS
+  server of [Trying it locally](#trying-it-locally).
 
 ### The reference
 
@@ -313,11 +314,11 @@ unset -f dnsforge
   `$try/dnsforge/keys.txt`, and the user's own is never read
   ([Where the keystore is](doc/keys.md#where-the-keystore-is)). On macOS,
   `XDG_DATA_HOME` doesn't count.
-- `dnsforge key add` reads a password from the terminal even for a key
-  without one, so the block writes the keystore's line itself, as
-  [Without a prompt](doc/keys.md#without-a-prompt) does. `key add`, and an
-  encrypted key, are tried by hand in a terminal, with `XDG_DATA_HOME` set
-  in the same way.
+- The block writes the keystore's line itself, as
+  [Without a prompt](doc/keys.md#without-a-prompt) does, and
+  `dnsforge key add --no-password` adds a key without a terminal too. An
+  encrypted key is tried by hand in a terminal, with `XDG_DATA_HOME` set in
+  the same way.
 - BIND shares the host's network but listens on `127.0.0.1`, port 5300,
   alone. With `recursion no` and `notify no` it sends nothing to any other
   server, and `controls { };` opens no channel for `rndc`. Where the port

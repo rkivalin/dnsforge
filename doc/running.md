@@ -182,6 +182,7 @@ dnsforge key remove [OPTIONS] <NAME>
 | `--no-confirm`        | `apply`   | applies the changes without asking                              |
 | `--zone <ZONES>`      | `apply`   | only the zones of that name, or that view; may be repeated      |
 | `--name <NAME>`       | `key add` | stores the key under that name rather than the name in its file |
+| `--no-password`       | `key add` | stores the key without encryption, and asks for no password     |
 | `-v`, `--verbose`     | all       | logs what dnsforge does; `-vv` and `-vvv` log more              |
 | `--color <COLOR>`     | all       | `auto`, the default, `always` or `never`                        |
 | `-h`, `--help`        | all       | prints the help of dnsforge, or of a command                    |

@@ -17,8 +17,8 @@ dnsforge key add example-key.key
 
 It asks for a password on the terminal, and for the same password again,
 then encrypts the key with it. An empty password, Enter alone, stores the
-key without encryption ([Encryption](#encryption)). It then says what it
-stored:
+key without encryption ([Encryption](#encryption)), and so does the option
+`--no-password`, which asks for nothing. It then says what it stored:
 
 ```
 Imported key 'example-key' (hmac-sha256, encrypted)
@@ -40,8 +40,8 @@ standard input:
 cat example-key.key | dnsforge key add
 ```
 
-The password always comes from the terminal, so `key add` needs one, even
-for a key without encryption ([Without a prompt](#without-a-prompt)).
+The password always comes from the terminal, so `key add` needs one unless
+it has `--no-password` ([Without a prompt](#without-a-prompt)).
 
 The key file has one key, with `key`, `algorithm` and `secret` each on a
 line of its own, as `tsig-keygen` writes them. dnsforge stores a key with
@@ -136,10 +136,23 @@ safe as the file is: the mode `0600` of the keystore, and the account and
 the disks of the host. dnsforge takes no password from the environment or
 from an option.
 
-A key without a password is added with an empty password, on a terminal, as
-the user that the runs use. Where there is no terminal, as on a CI runner,
-the keystore can be written as a line of the format above, with the secret
-of the key file, here from a variable of the job:
+`--no-password` adds a key without a password, and needs no terminal. Run
+it as the user that the runs use:
+
+```sh
+dnsforge key add --no-password example-key.key
+```
+
+On a CI runner, the key file may come from a variable of the job, on the
+standard input:
+
+```sh
+printf '%s\n' "$TSIG_KEY_FILE" | dnsforge key add --no-password
+```
+
+A script can also write the keystore itself, as a line of the format above
+with the secret of the key file, before dnsforge is there or where it can't
+run:
 
 ```sh
 umask 077

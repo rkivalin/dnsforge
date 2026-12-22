@@ -3,6 +3,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::{env, fs, process, thread};
@@ -16,6 +17,11 @@ use hickory_proto::serialize::binary::BinEncoder;
 
 const SECRET: &[u8] = b"an example secret of 32 bytes ..";
 const SECRET_BASE64: &str = "YW4gZXhhbXBsZSBzZWNyZXQgb2YgMzIgYnl0ZXMgLi4=";
+
+unsafe extern "C" {
+    /// The function of the C library, which the standard library links.
+    safe fn setsid() -> i32;
+}
 
 /// What a run of dnsforge printed.
 struct Output {
@@ -62,11 +68,19 @@ impl Sandbox {
         fs::write(self.root.join("example.com.rhai"), script).unwrap();
     }
 
-    /// Runs dnsforge in the directory, with `input` on its standard input,
-    /// and fails unless it exits with `code`.
+    /// Runs dnsforge in the directory, with `input` on its standard input
+    /// and no terminal to ask on, and fails unless it exits with `code`.
     #[track_caller]
     fn run(&self, code: i32, args: &[&str], input: &str) -> Output {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_dnsforge"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_dnsforge"));
+        // SAFETY: setsid is safe to call between fork and exec.
+        unsafe {
+            command.pre_exec(|| match setsid() {
+                -1 => Err(io::Error::last_os_error()),
+                _ => Ok(()),
+            });
+        }
+        let mut child = command
             .args(args)
             .current_dir(&self.root)
             .env_clear()
@@ -348,6 +362,51 @@ fn key_commands_exit_with_0_and_with_1_for_a_key_that_is_not_there() {
     let output = sandbox.run(1, &["key", "remove", "example-key"], "");
     assert_eq!(output.stdout, "");
     assert!(output.stderr.starts_with("Error: "), "{}", output.stderr);
+}
+
+#[test]
+fn key_add_without_a_password_needs_no_terminal() {
+    let sandbox = Sandbox::new("key-add");
+    let key_file = format!(
+        "key \"example-key\" {{\n\talgorithm hmac-sha256;\n\tsecret \"{SECRET_BASE64}\";\n}};\n"
+    );
+    fs::write(sandbox.root.join("example-key.key"), &key_file).unwrap();
+
+    let output = sandbox.run(1, &["key", "add", "example-key.key"], "");
+    assert_eq!(output.stdout, "");
+    assert!(
+        output
+            .stderr
+            .starts_with("Error: key error: failed to read password: ")
+            && output
+                .stderr
+                .ends_with("; --no-password stores the key without encryption\n"),
+        "{}",
+        output.stderr
+    );
+    assert!(!sandbox.keystore().exists());
+
+    let args = ["key", "add", "--no-password", "example-key.key"];
+    let output = sandbox.run(0, &args, "");
+    assert_eq!(output.stdout, "");
+    assert_eq!(output.stderr, "Imported key 'example-key' (hmac-sha256)\n");
+
+    let args = ["key", "add", "--no-password", "--name", "example-net"];
+    let output = sandbox.run(0, &args, &key_file);
+    assert_eq!(
+        output.stderr,
+        "Imported key 'example-net' (tsig: example-key, hmac-sha256)\n"
+    );
+
+    let output = sandbox.run(0, &["key", "list"], "");
+    assert_eq!(
+        output.stdout,
+        "example-key (hmac-sha256)\nexample-net (tsig: example-key, hmac-sha256)\n"
+    );
+
+    sandbox.add_zone(start_server(), "192.0.2.11");
+    let output = sandbox.run(0, &["apply", "--no-confirm", "example.com.rhai"], "");
+    assert_eq!(output.stderr, "Done.\n");
 }
 
 #[test]

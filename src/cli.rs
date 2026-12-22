@@ -66,6 +66,10 @@ pub enum KeyAction {
         /// Override the reference name (default: TSIG key name from file)
         #[arg(long)]
         name: Option<String>,
+
+        /// Store the key without encryption and ask for no password
+        #[arg(long)]
+        no_password: bool,
     },
 
     /// List stored keys
