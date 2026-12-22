@@ -49,14 +49,23 @@ and changes with it, as [The reference](#the-reference) says.
   table has and nothing else. Its `ScriptState` collects the zones:
   `server()` sets the server of the zones that follow, `zone()` starts one
   with a TTL of 3600, and each record goes to the last zone.
-- `dns/record.rs` has the record that dnsforge compares: its name in full,
-  in lower case and ending with a dot, its TTL, its type and hickory's
-  data, and the types that dnsforge leaves alone: those of DNSSEC, and
-  those that hickory doesn't know. `diff.rs` compares records whole, TTL
-  included, never deletes what a `keep()` rule names, one type of a name or
-  every type, and compares the SOA record without its serial, sending a
-  changed one with the server's serial plus one, as a server ignores one
-  whose serial isn't greater.
+- `dns/name.rs` parses each name that a script writes, of a zone, a record or
+  a keep rule, or one that a record points to, when the script runs, and
+  shows each name that dnsforge prints, in a form that it parses back to the
+  same bytes, but for the heading of a zone, which has the domain as the
+  script writes it. After the script, no name is made from text again.
+  hickory's own text of a name takes fewer characters and has octal escapes:
+  it serves the issuer of a CAA record and the name of a TSIG key alone.
+- `dns/record.rs` has the record that dnsforge compares: its name, hickory's
+  `Name`, which is absolute, in lower case for a record of a script, and
+  compared without regard to case, its TTL, its type and hickory's data, and
+  the types that dnsforge leaves alone: those of DNSSEC, and those that
+  hickory doesn't know. A test of the case of a name compares the bytes of
+  its labels or its text, as two `Name` in different cases are equal.
+  `diff.rs` compares records whole, TTL included, never deletes what a
+  `keep()` rule names, one type of a name or every type, and compares the
+  SOA record without its serial, sending a changed one with the server's
+  serial plus one, as a server ignores one whose serial isn't greater.
 - `dns/axfr.rs` reads a zone over TCP, across as many messages as the
   server sends, up to the closing SOA record. `dns/update.rs` sends the
   changes of a zone as one update over TCP, with no prerequisite on what
@@ -142,10 +151,11 @@ cargo test --locked
   no terminal, but they need the whole checkout: the tests of the reference
   read `doc/` and `examples/`. They cover the comparison of records
   (`diff.rs`), the collection of a zone transfer from its messages
-  (`dns/axfr.rs`, without a server), the name of the key in a signature
-  (`dns/tsig.rs`), the order of the changes in an update and the message
-  for each answer to one (`dns/update.rs`), the names and the TXT data of
-  records (`dns/record.rs`), the names in the data of the records that the
+  (`dns/axfr.rs`, without a server), the text of names (`dns/name.rs`), the
+  name of the key in a signature (`dns/tsig.rs`), the order of the changes
+  in an update, the bytes of its names and the message for each answer to
+  one (`dns/update.rs`), the names in the data and the TXT data of records
+  (`dns/record.rs`), the names of the zones, records and keep rules that the
   functions of a script add, the range of each number that they take, the
   timers of `soa()`, the types that `keep()` takes and those that it
   refuses, and a `ttl()` before the first `zone()` (`script/builtins.rs`),

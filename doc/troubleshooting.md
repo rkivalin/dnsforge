@@ -21,6 +21,7 @@ with `script error in` and the name of the file.
 | The message says | What it means and what to do |
 | ---------------- | ---------------------------- |
 | `Syntax error: …` | The script isn't valid Rhai, as at a missing `;` or quote. The position is where the parser stopped, at or after the mistake. |
+| `Syntax error: Invalid escape sequence: '\…'` | A string has a single backslash. One in a name is written twice, as in `"first\\.last"` ([Names](zones.md#names)). |
 | `Function not found: mx (…)` | A function that dnsforge doesn't have, or a call with the wrong number of arguments or a string where a number goes, as in `mx("@", "10", …)`. The parentheses list the types of the arguments that the call gave: a `()` among them is a value that isn't set, such as `env()` of a variable that the environment doesn't have ([Variables and the environment](zones.md#variables-and-the-environment)). |
 | `Variable not found: …` | A name that the script doesn't define, or a variable of `let` used inside a function, which sees only its arguments and the constants through `global::` ([Functions](zones.md#functions)). |
 | `Runtime error: no server defined; call server() before zone()` | A `zone()` comes before any `server()`. |
@@ -28,7 +29,13 @@ with `script error in` and the name of the file.
 | `Runtime error: no zone defined yet; call ttl() after zone()` | A `ttl()` comes before any `zone()`. Each `zone()` starts with a TTL of 3600, so write `ttl()` after it ([`ttl(seconds)`](zones.md#ttlseconds)). |
 | `no zones defined` | The file, with what it imports, has no `zone()`. |
 | `Runtime error: invalid IPv4 address '…': invalid IPv4 address syntax` | `a()` takes an IPv4 address alone, without a prefix length. The same with IPv6 is from `aaaa()`. |
-| `Runtime error: invalid DNS name '…': …` | A target, or a name of the SOA record or of a CAA record, isn't a DNS name, as with two dots in a row. |
+| `Runtime error: invalid DNS name '…': a label is empty, as with two dots in a row or a dot at the start` | The name of a zone, a record or a keep rule, or one that a record points to, has nothing between two dots. A variable that is an empty string gives this too, as in `"www." + env("SUB", "") + ".lab"`. |
+| `Runtime error: invalid DNS name '': it is empty; …` | The same where the whole name is an empty string. The message names what to write for the zone itself, or for the root in a name that a record points to. |
+| `Runtime error: invalid DNS name '…': a label has … bytes; use 63 at most` | A part of the name between two dots is too long for the DNS. The same with `it has … bytes in the DNS; use 255 at most` for the whole name, which counts its zone ([Names](zones.md#names)). |
+| `Runtime error: invalid DNS name '…': a space is written as its number, …` | A name has a space, often one too many at its end. Take it out, or write it as `\\032` where the name has one ([Names](zones.md#names)). The same with `a control character`, such as a line break. |
+| `Runtime error: invalid DNS name '…': '\…' stands for no byte; …` | A backslash in the name is at its end, or is followed by one or two digits, or by a number above 255 ([Names](zones.md#names)). |
+| `Runtime error: invalid DNS name '@': '@' is the zone only as the name of a record; …` | A name that a record points to, or the name of a zone, is `"@"`. Write it in full, as in `"example.com."`. |
+| `Runtime error: invalid DNS name '…': Malformed label: …` | The domain that `caa()` gives isn't a host name ([Certificate authorities](zones.md#certificate-authorities)). |
 | `Runtime error: invalid DNS name '…': write a label that isn't ASCII in its punycode form, …` | A name has letters outside ASCII. Write the label as the DNS has it, which begins with `xn--` ([Names](zones.md#names)). |
 | `Runtime error: unsupported CAA tag '…'; use 'issue' or 'issuewild'` | dnsforge writes no other CAA tags ([Certificate authorities](zones.md#certificate-authorities)). |
 | `Runtime error: invalid CAA value '…'; use the domain of a certificate authority, or ';' to allow none` | The value of `caa()` is empty or `"."`. Write `";"` where no certificate authority may issue ([Certificate authorities](zones.md#certificate-authorities)). |
@@ -91,7 +98,6 @@ before it have all of theirs ([Applying](running.md#applying)).
 | ---------------- | ---------------------------- |
 | `DNS error: update REFUSED by server: it doesn't let this key make these changes, or doesn't take the zone that they would leave; its log says why` | The server refused the update, all of it, and the zone is as it was. The answer has no reason, and the server's log does ([An update that BIND refuses](#an-update-that-bind-refuses)). The key itself is right: the server took its signature. |
 | `DNS error: DNS update failed: proto error: char data length exceeds 255: …` | A string of a TXT record has more than 255 bytes: split it into several strings ([Text](zones.md#text)). dnsforge sent nothing. |
-| `DNS error: invalid record name '…': …` | The name of a record isn't a DNS name, as with two dots in a row. `check` and a dry run don't find this one. |
 | `DNS error: server is not authoritative for this zone (NOTAUTH)` | The server doesn't serve the zone, or not to this key. |
 | `DNS error: update name is not within the zone (NOTZONE)` | A record's name ends with a dot and is outside the zone. Names relative to the zone can't be outside it ([Names](zones.md#names)). |
 | `DNS error: server responded with …` | The server answered the update with another error, which it names. Its log says more. BIND answers `Server Failure` when it can't write the zone's journal, and logs `journal open failed`, and when the zone would have more records than its `max-records`, and logs `records in zone (…) exceeds max-records (…)`. |
@@ -110,8 +116,8 @@ BIND answers `REFUSED` for each of these, and its log tells them apart:
 | `…/MX '…' has no address records (A or AAAA)` | An MX record that the update adds names a host in the zone that has no address. Add its `a()` or `aaaa()`, or correct the name. |
 | `…/MX '…' is a CNAME (illegal)` | An MX record names an alias. Name the host that the alias stands for, or give the name an address in place of the CNAME record. |
 | `update rejected: post update name server sanity check failed` | An NS record of the zone itself names a host in the zone that would have no address, or a CNAME record. Add the `a()` or `aaaa()` of each such name server. Where the zone file has no NS record of the zone itself, BIND keeps the last one that the zone had, logs `attempt to delete last NS ignored`, and refuses an update that deletes the address of that one: list the zone's NS records ([Name servers and delegations](zones.md#name-servers-and-delegations)). |
-| `…: bad owner name (check-names)` | The name of an A, AAAA or MX record isn't a host name, such as one with an underscore. |
-| `…: bad name (check-names)` | The same for the host that an MX, NS or SRV record names. |
+| `…: bad owner name (check-names)` | The name of an A, AAAA or MX record isn't a host name, such as one with an underscore or a slash. dnsforge takes such a name, which records of other types may have. |
+| `…: bad name (check-names)` | The same for the host that an MX, NS or SRV record names, or the primary name server of `soa()`. |
 
 ## Changes that come back on every run
 

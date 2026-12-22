@@ -1,5 +1,7 @@
+use std::collections::HashMap;
+
 use hickory_proto::rr::rdata::SOA;
-use hickory_proto::rr::{RData, RecordType};
+use hickory_proto::rr::{Name, RData, RecordType};
 
 use crate::dns::record::{Change, KeepRule, Record, is_filtered_type};
 
@@ -37,6 +39,9 @@ pub fn compute_changes(desired: &[Record], current: &[Record], keeps: &[KeepRule
         changes.push(Change::Add(updated));
     }
 
+    let desired_names = by_name(desired);
+    let current_names = by_name(current);
+
     // Records to delete: in current but not in desired, and not kept
     for record in current {
         if is_filtered_type(record.rtype) || record.rtype == RecordType::SOA {
@@ -45,7 +50,7 @@ pub fn compute_changes(desired: &[Record], current: &[Record], keeps: &[KeepRule
         if is_kept(record, keeps) {
             continue;
         }
-        if !desired.contains(record) {
+        if !has(&desired_names, record) {
             changes.push(Change::Delete(record.clone()));
         }
     }
@@ -55,12 +60,28 @@ pub fn compute_changes(desired: &[Record], current: &[Record], keeps: &[KeepRule
         if record.rtype == RecordType::SOA {
             continue;
         }
-        if !current.contains(record) {
+        if !has(&current_names, record) {
             changes.push(Change::Add(record.clone()));
         }
     }
 
     changes
+}
+
+/// The records of each name, whatever its case, as the hash of a `Name` leaves
+/// it out like the comparison of two.
+fn by_name(records: &[Record]) -> HashMap<&Name, Vec<&Record>> {
+    let mut names: HashMap<_, Vec<_>> = HashMap::new();
+    for record in records {
+        names.entry(&record.name).or_default().push(record);
+    }
+    names
+}
+
+fn has(names: &HashMap<&Name, Vec<&Record>>, record: &Record) -> bool {
+    names
+        .get(&record.name)
+        .is_some_and(|records| records.contains(&record))
 }
 
 /// The serial that follows `serial` in the arithmetic of RFC 1982: a server
@@ -90,22 +111,21 @@ fn soa_fields_differ(desired: &Record, current: &Record) -> bool {
 
 /// Check if a record matches any keep rule.
 fn is_kept(record: &Record, keeps: &[KeepRule]) -> bool {
-    keeps.iter().any(|k| {
-        record.name.eq_ignore_ascii_case(&k.name) && (k.rtype.is_any() || record.rtype == k.rtype)
-    })
+    keeps
+        .iter()
+        .any(|k| record.name == k.name && (k.rtype.is_any() || record.rtype == k.rtype))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hickory_proto::rr::Name;
     use hickory_proto::rr::rdata::{A, MX, NS, TXT};
     use std::net::Ipv4Addr;
 
     fn a_rec(name: &str, ttl: u32, ip: &str) -> Record {
         let addr: Ipv4Addr = ip.parse().unwrap();
         Record {
-            name: name.to_string(),
+            name: Name::from_ascii(name).unwrap(),
             ttl,
             rtype: RecordType::A,
             rdata: RData::A(A(addr)),
@@ -114,7 +134,7 @@ mod tests {
 
     fn soa_rec(name: &str, ttl: u32, serial: u32, minimum: u32) -> Record {
         Record {
-            name: name.to_string(),
+            name: Name::from_ascii(name).unwrap(),
             ttl,
             rtype: RecordType::SOA,
             rdata: RData::SOA(SOA::new(
@@ -159,7 +179,7 @@ mod tests {
         let desired = vec![];
         let current = vec![a_rec("pf.example.com.", 3600, "192.0.2.3")];
         let keeps = vec![KeepRule {
-            name: "pf.example.com.".to_string(),
+            name: Name::from_ascii("pf.example.com.").unwrap(),
             rtype: RecordType::A,
         }];
         let changes = compute_changes(&desired, &current, &keeps);
@@ -168,7 +188,7 @@ mod tests {
 
     fn rec(name: &str, rdata: RData) -> Record {
         Record {
-            name: name.to_string(),
+            name: Name::from_ascii(name).unwrap(),
             ttl: 3600,
             rtype: rdata.record_type(),
             rdata,
@@ -181,7 +201,7 @@ mod tests {
 
     fn keep(name: &str, rtype: RecordType) -> KeepRule {
         KeepRule {
-            name: name.to_string(),
+            name: Name::from_ascii(name).unwrap(),
             rtype,
         }
     }
@@ -343,7 +363,7 @@ mod tests {
     #[test]
     fn test_txt_comparison() {
         let desired = vec![Record {
-            name: "example.com.".to_string(),
+            name: Name::from_ascii("example.com.").unwrap(),
             ttl: 3600,
             rtype: RecordType::TXT,
             rdata: RData::TXT(TXT::new(vec!["v=spf1 mx ~all".to_string()])),
@@ -356,7 +376,7 @@ mod tests {
     #[test]
     fn test_txt_multi_string_comparison() {
         let desired = vec![Record {
-            name: "example.com.".to_string(),
+            name: Name::from_ascii("example.com.").unwrap(),
             ttl: 3600,
             rtype: RecordType::TXT,
             rdata: RData::TXT(TXT::new(vec!["part1".to_string(), "part2".to_string()])),

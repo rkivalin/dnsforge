@@ -397,6 +397,18 @@ if t { import "zone.rhai"; }
     }
 
     #[test]
+    fn keeps_two_zones_whose_names_differ_in_case_apart() {
+        let tree = Tree::new(
+            "case",
+            &[(
+                "zone.rhai",
+                r#"server("ns1.example.com"); zone("example.com", "k"); zone("Example.com", "k");"#,
+            )],
+        );
+        assert_eq!(tree.domains("zone.rhai"), ["example.com", "Example.com"]);
+    }
+
+    #[test]
     fn runs_the_calls_in_a_block_whose_result_nothing_uses() {
         let tree = Tree::new(
             "calls",

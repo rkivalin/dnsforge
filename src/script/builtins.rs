@@ -7,7 +7,8 @@ use hickory_proto::rr::rdata::*;
 use hickory_proto::rr::{Name, RData, RecordType};
 use rhai::{Dynamic, Engine, EvalAltResult, Map, RhaiNativeFunc};
 
-use crate::dns::record::{KeepRule, Record, ZoneDefinition, normalize_name};
+use crate::dns::name;
+use crate::dns::record::{KeepRule, Record, ZoneDefinition};
 
 /// The greatest TTL and the greatest timer of an SOA record, in seconds
 /// (RFC 2181, section 8).
@@ -37,26 +38,16 @@ impl ScriptState {
             .ok_or_else(|| "no zone defined yet; call zone() first".into())
     }
 
-    fn current_domain(&self) -> std::result::Result<&str, Box<EvalAltResult>> {
-        self.zones
-            .last()
-            .map(|z| z.domain.as_str())
-            .ok_or_else(|| "no zone defined yet; call zone() first".into())
-    }
-
     fn add_record(
         &mut self,
         name: &str,
         rtype: RecordType,
         rdata: RData,
     ) -> std::result::Result<(), Box<EvalAltResult>> {
-        let domain = self.current_domain()?.to_owned();
-        check_ascii(name)?;
-        let fqdn = normalize_name(name, &domain);
         let ttl = self.ttl;
         let zone = self.current_zone_mut()?;
         zone.records.push(Record {
-            name: fqdn,
+            name: name::parse_in_zone(name, &zone.name)?.to_lowercase(),
             ttl,
             rtype,
             rdata,
@@ -73,11 +64,12 @@ impl ScriptState {
         let server = self.server.clone().ok_or_else(|| -> Box<EvalAltResult> {
             "no server defined; call server() before zone()".into()
         })?;
-        check_ascii(domain)?;
+        let name = name::parse_absolute(domain)?;
         self.ttl = 3600;
         self.zones.push(ZoneDefinition {
             server,
             domain: domain.to_string(),
+            name,
             key_name: key_name.to_string(),
             view: view.map(str::to_string),
             records: Vec::new(),
@@ -128,29 +120,6 @@ fn in_range<T: TryFrom<i64>>(
         })
 }
 
-/// Refuses a name that isn't in ASCII: the DNS has an internationalized label
-/// in its punycode form, and so do the names of a zone transfer.
-fn check_ascii(name: &str) -> std::result::Result<(), Box<EvalAltResult>> {
-    if name.is_ascii() {
-        return Ok(());
-    }
-    Err(format!(
-        "invalid DNS name '{name}': write a label that isn't ASCII in its punycode form, \
-         such as xn--bcher-kva for bücher"
-    )
-    .into())
-}
-
-/// Parses a name that a record points to, which is absolute with or without
-/// its final dot, as the names of a zone transfer are.
-fn parse_name(s: &str) -> std::result::Result<Name, Box<EvalAltResult>> {
-    check_ascii(s)?;
-    let mut name = Name::from_ascii(s)
-        .map_err(|e| -> Box<EvalAltResult> { format!("invalid DNS name '{s}': {e}").into() })?;
-    name.set_fqdn(true);
-    Ok(name)
-}
-
 /// Parses the issuer of a CAA record: a domain, whose value has no final dot,
 /// or `;` for none (RFC 8659, section 4.2).
 fn parse_issuer(s: &str) -> std::result::Result<Option<Name>, Box<EvalAltResult>> {
@@ -162,7 +131,10 @@ fn parse_issuer(s: &str) -> std::result::Result<Option<Name>, Box<EvalAltResult>
         )
         .into()),
         _ => {
-            let mut issuer = parse_name(s)?;
+            name::check_ascii(s)?;
+            let mut issuer = Name::from_ascii(s).map_err(|e| -> Box<EvalAltResult> {
+                format!("invalid DNS name '{s}': {e}").into()
+            })?;
             issuer.set_fqdn(false);
             Ok(Some(issuer))
         }
@@ -339,7 +311,7 @@ pub const FUNCTIONS: &[Function] = &[
             let st = f.state();
             f.signature(
                 move |name: &str, target: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-                    let target = parse_name(target)?;
+                    let target = name::parse_absolute(target)?;
                     st.borrow_mut()
                         .add_record(name, RecordType::CNAME, RData::CNAME(CNAME(target)))
                 },
@@ -361,7 +333,7 @@ pub const FUNCTIONS: &[Function] = &[
                       target: &str|
                       -> std::result::Result<(), Box<EvalAltResult>> {
                     let priority = in_range("mx", "priority", priority, MAX_U16)?;
-                    let mx = MX::new(priority, parse_name(target)?);
+                    let mx = MX::new(priority, name::parse_absolute(target)?);
                     st.borrow_mut()
                         .add_record(name, RecordType::MX, RData::MX(mx))
                 },
@@ -379,7 +351,7 @@ pub const FUNCTIONS: &[Function] = &[
             let st = f.state();
             f.signature(
                 move |target: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-                    let name = parse_name(target)?;
+                    let name = name::parse_absolute(target)?;
                     st.borrow_mut()
                         .add_record("@", RecordType::NS, RData::NS(NS(name)))
                 },
@@ -387,7 +359,7 @@ pub const FUNCTIONS: &[Function] = &[
             let st = f.state();
             f.signature(
                 move |name: &str, target: &str| -> std::result::Result<(), Box<EvalAltResult>> {
-                    let target = parse_name(target)?;
+                    let target = name::parse_absolute(target)?;
                     st.borrow_mut()
                         .add_record(name, RecordType::NS, RData::NS(NS(target)))
                 },
@@ -465,7 +437,7 @@ pub const FUNCTIONS: &[Function] = &[
                         in_range("srv", "priority", priority, MAX_U16)?,
                         in_range("srv", "weight", weight, MAX_U16)?,
                         in_range("srv", "port", port, MAX_U16)?,
-                        parse_name(target)?,
+                        name::parse_absolute(target)?,
                     );
                     st.borrow_mut()
                         .add_record(name, RecordType::SRV, RData::SRV(srv))
@@ -532,10 +504,10 @@ pub const FUNCTIONS: &[Function] = &[
         name: "soa",
         signatures: &["soa(mname, rname, params)"],
         description: "Describes the SOA record of the zone: its primary name server `mname`, \
-                      the mailbox `rname` of its administrator, with a dot for its `@`, and a \
-                      map `params` of its timers in seconds, `refresh`, `retry`, `expire` and \
-                      `minimum`, each from 0 to 2147483647, which default to 43200, 7200, \
-                      1209600 and 3600. Any other key is an error. The script gives no serial: dnsforge sends a changed \
+                      the mailbox `rname` of its administrator, with a dot for its `@` and \
+                      `\\\\.` for a dot before it, and a map `params` of its timers in \
+                      seconds, `refresh`, `retry`, `expire` and `minimum`, each from 0 to \
+                      2147483647, which default to 43200, 7200, 1209600 and 3600. Any other key is an error. The script gives no serial: dnsforge sends a changed \
                       SOA record with the server's serial plus one.",
         returns: None,
         register: |f| {
@@ -548,8 +520,8 @@ pub const FUNCTIONS: &[Function] = &[
                     check_timers(&params)?;
                     // The serial is the server's: the comparison ignores this one
                     let soa = SOA::new(
-                        parse_name(mname)?,
-                        parse_name(rname)?,
+                        name::parse_absolute(mname)?,
+                        name::parse_absolute(rname)?,
                         0,
                         timer(&params, "refresh", 43200)?,
                         timer(&params, "retry", 7200)?,
@@ -575,11 +547,9 @@ pub const FUNCTIONS: &[Function] = &[
                 move |name: &str, rtype: &str| -> std::result::Result<(), Box<EvalAltResult>> {
                     let rtype = parse_type(rtype)?;
                     let mut s = st.borrow_mut();
-                    let domain = s.current_domain()?.to_owned();
-                    check_ascii(name)?;
-                    let fqdn = normalize_name(name, &domain);
                     let zone = s.current_zone_mut()?;
-                    zone.keeps.push(KeepRule { name: fqdn, rtype });
+                    let name = name::parse_in_zone(name, &zone.name)?;
+                    zone.keeps.push(KeepRule { name, rtype });
                     Ok(())
                 },
             );
@@ -753,10 +723,6 @@ pub(crate) mod tests {
                 r#"soa("ns1.example.com", "admin.example.com", #{})"#,
             ),
             (r#"cname("www", "mail.")"#, r#"cname("www", "mail")"#),
-            (
-                r#"srv("_sip._tcp", 0, 0, 0, ".")"#,
-                r#"srv("_sip._tcp", 0, 0, 0, "")"#,
-            ),
         ] {
             let upper = without
                 .replace("example", "EXAMPLE")
@@ -817,6 +783,99 @@ pub(crate) mod tests {
         }
     }
 
+    /// The labels of a name with their case, which a comparison of two `Name`
+    /// doesn't see.
+    fn labels(name: &Name) -> Vec<&[u8]> {
+        name.iter().collect()
+    }
+
+    #[test]
+    fn takes_the_labels_of_a_name_with_any_character_that_the_dns_has() {
+        let zone = zone(
+            r#"ns("0/25", "ns1.0/25.example.net."); keep("a\\032b", "TXT"); a("\\@", "192.0.2.1");
+               soa("ns1.example.com.", "first\\.last.example.com.", #{}); a("a@b", "192.0.2.1");"#,
+        );
+        let [ns, at, soa, inside] = &zone.records[..] else {
+            panic!("expected four records: {:?}", zone.records);
+        };
+        assert_eq!(labels(&ns.name), [&b"0/25"[..], b"example", b"com"]);
+        assert_eq!(
+            ns.to_string(),
+            "0/25.example.com. 3600 IN NS ns1.0/25.example.net."
+        );
+        assert_eq!(labels(&at.name), [&b"@"[..], b"example", b"com"]);
+        assert_eq!(labels(&inside.name), [&b"a@b"[..], b"example", b"com"]);
+        let mailbox = soa.rdata.as_soa().unwrap().rname();
+        assert_eq!(labels(mailbox), [&b"first.last"[..], b"example", b"com"]);
+        let kept = &zone.keeps[0].name;
+        assert_eq!(labels(kept), [&b"a b"[..], b"example", b"com"]);
+    }
+
+    #[test]
+    fn takes_a_zone_with_a_slash_in_its_name() {
+        let state = SharedState::default();
+        let mut engine = Engine::new();
+        register_builtins(&mut engine, state.clone());
+        engine
+            .run(
+                r#"server("192.0.2.53"); zone("0/25.2.0.192.in-addr.arpa", "example-key", "lab");
+                   ns("@", "ns1.example.com."); cname("1", "www.example.com.");"#,
+            )
+            .unwrap();
+        let zone = state.take().into_zones().remove(0);
+        assert_eq!(zone.label(), "0/25.2.0.192.in-addr.arpa/lab");
+        assert_eq!(labels(&zone.name)[..2], [&b"0/25"[..], b"2"]);
+        assert_eq!(zone.records[0].name, zone.name);
+        assert_eq!(
+            zone.records[1].to_string(),
+            "1.0/25.2.0.192.in-addr.arpa. 3600 IN CNAME www.example.com."
+        );
+    }
+
+    #[test]
+    fn refuses_what_is_no_name_at_the_line_of_the_call() {
+        for (call, message) in [
+            (r#"a("a..b", "192.0.2.10")"#, "'a..b': a label is empty"),
+            (r#"a("", "192.0.2.10")"#, "'': it is empty; '@'"),
+            (r#"keep("a b", "TXT")"#, "'a b': a space"),
+            (r#"keep("a\\25", "TXT")"#, "'a\\25': '\\25'"),
+            (r#"cname("www", ".a")"#, "'.a': a label is empty"),
+            (r#"cname("www", "@")"#, "'@': '@' is the zone only"),
+            (r#"mx("@", 10, "a b")"#, "'a b': a space"),
+            (r#"ns("a..b")"#, "'a..b': a label is empty"),
+            (r#"ns("lab", "a..b")"#, "'a..b': a label is empty"),
+            (r#"srv("_x._tcp", 0, 0, 0, "")"#, "'': it is empty; '.'"),
+            (
+                r#"soa("a..b", "a.example.com.", #{})"#,
+                "'a..b': a label is empty",
+            ),
+            (r#"soa("a.example.com.", "", #{})"#, "'': it is empty; '.'"),
+            (r#"zone("a..b", "example-key")"#, "'a..b': a label is empty"),
+            (r#"zone("", "example-key")"#, "'': it is empty; '.'"),
+        ] {
+            let mut engine = Engine::new();
+            register_builtins(&mut engine, SharedState::default());
+            let error = engine
+                .run(&format!(
+                    "server(\"192.0.2.53\");\nzone(\"example.com\", \"example-key\");\n{call};"
+                ))
+                .expect_err(call);
+            assert_eq!(error.position().line(), Some(3), "{call}: {error}");
+            let error = error.to_string();
+            let expected = format!("invalid DNS name {message}");
+            assert!(error.contains(&expected), "{call}: {error}");
+        }
+    }
+
+    #[test]
+    fn finds_the_same_record_in_two_cases_on_the_server_once() {
+        let twice = records(r#"a("WWW", "192.0.2.10"); a("www", "192.0.2.10");"#);
+        assert_eq!(twice.len(), 2);
+        let server = records(r#"a("wwW", "192.0.2.10");"#);
+        assert!(compute_changes(&twice, &server, &[]).is_empty());
+        assert_eq!(compute_changes(&twice, &[], &[]).len(), 2);
+    }
+
     #[test]
     fn writes_the_issuer_of_a_caa_record_without_a_final_dot() {
         for tag in ["issue", "issuewild"] {
@@ -859,10 +918,9 @@ pub(crate) mod tests {
     fn refuses_a_target_and_an_issuer_that_are_not_names() {
         let name = "ca..example.net";
         for error in [
-            parse_name(name).unwrap_err(),
-            parse_issuer(name).unwrap_err(),
+            name::parse_absolute(name).unwrap_err(),
+            parse_issuer(name).unwrap_err().to_string(),
         ] {
-            let error = error.to_string();
             assert!(
                 error.contains("invalid DNS name 'ca..example.net'"),
                 "{error}"

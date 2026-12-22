@@ -68,7 +68,7 @@ pub async fn run(
         let signer = signers[&zone.key_name].clone();
 
         tracing::info!("fetching zone {} from {}", zone.label(), zone.server);
-        let current_records = axfr::fetch_zone(server_addr, &zone.domain, signer).await?;
+        let current_records = axfr::fetch_zone(server_addr, &zone, signer).await?;
 
         tracing::debug!(
             "zone {} has {} current records, {} desired records",
@@ -139,7 +139,7 @@ pub async fn run(
             result.changes.len(),
             result.zone.label()
         );
-        update::apply_changes(server_addr, &result.zone.domain, &result.changes, signer).await?;
+        update::apply_changes(server_addr, &result.zone.name, &result.changes, signer).await?;
     }
 
     eprintln!("Done.");

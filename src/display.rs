@@ -2,6 +2,7 @@ use std::io::{self, Write};
 
 use crossterm::style::{Attribute, Color, ResetColor, SetAttribute, SetForegroundColor};
 
+use crate::dns::name;
 use crate::dns::record::{Change, ZoneDefinition, format_rdata};
 
 /// Max column width to consider when computing padding.
@@ -39,7 +40,7 @@ pub fn print_zone_changes(
             };
             Row {
                 sign: if change.is_add() { '+' } else { '-' },
-                name: rec.name.clone(),
+                name: name::show(&rec.name),
                 ttl: rec.ttl.to_string(),
                 rtype: rec.rtype.to_string(),
                 rdata: format_rdata(&rec.rdata),

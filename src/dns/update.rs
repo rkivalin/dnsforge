@@ -16,7 +16,7 @@ use crate::error::{Error, Result};
 /// Apply a set of changes to a DNS zone via RFC 2136 dynamic update.
 pub async fn apply_changes(
     server_addr: SocketAddr,
-    zone: &str,
+    zone: &Name,
     changes: &[Change],
     signer: Arc<dyn MessageFinalizer>,
 ) -> Result<()> {
@@ -24,7 +24,7 @@ pub async fn apply_changes(
         return Ok(());
     }
 
-    let message = update_message(zone, changes)?;
+    let message = update_message(zone, changes);
     let timeout = Duration::from_secs(30);
 
     let (stream, sender) = TcpClientStream::new::<hickory_proto::runtime::TokioRuntimeProvider>(
@@ -60,10 +60,7 @@ pub async fn apply_changes(
 }
 
 /// Builds the one update that makes all the changes of a zone.
-fn update_message(zone: &str, changes: &[Change]) -> Result<Message> {
-    let zone_name = Name::from_ascii(zone)
-        .map_err(|e| Error::Dns(format!("invalid zone name '{zone}': {e}")))?;
-
+fn update_message(zone: &Name, changes: &[Change]) -> Message {
     let mut message = Message::new();
     message
         .set_id(0)
@@ -73,7 +70,7 @@ fn update_message(zone: &str, changes: &[Change]) -> Result<Message> {
 
     let mut zone_query = Query::new();
     zone_query
-        .set_name(zone_name.clone())
+        .set_name(zone.clone())
         .set_query_class(DNSClass::IN)
         .set_query_type(RecordType::SOA);
     message.add_zone(zone_query);
@@ -89,11 +86,10 @@ fn update_message(zone: &str, changes: &[Change]) -> Result<Message> {
     for change in changes {
         match change {
             Change::Delete(rec) => {
-                let name = record_name(rec)?;
                 let leaves_zone = rec.rtype == RecordType::NS
-                    && name.eq_ignore_root(&zone_name)
+                    && rec.name == *zone
                     && !is_added_again(rec, changes);
-                let mut record = Record::from_rdata(name, 0, rec.rdata.clone());
+                let mut record = Record::from_rdata(rec.name.clone(), 0, rec.rdata.clone());
                 record.set_dns_class(DNSClass::NONE);
                 if leaves_zone {
                     last.push(record);
@@ -102,26 +98,21 @@ fn update_message(zone: &str, changes: &[Change]) -> Result<Message> {
                 }
             }
             Change::Add(rec) => {
-                let record = Record::from_rdata(record_name(rec)?, rec.ttl, rec.rdata.clone());
+                let record = Record::from_rdata(rec.name.clone(), rec.ttl, rec.rdata.clone());
                 message.add_update(record);
             }
         }
     }
     message.add_updates(last);
 
-    Ok(message)
-}
-
-fn record_name(rec: &record::Record) -> Result<Name> {
-    Name::from_ascii(&rec.name)
-        .map_err(|e| Error::Dns(format!("invalid record name '{}': {e}", rec.name)))
+    message
 }
 
 /// Whether `changes` add a record with the name and the data of `deleted`.
 fn is_added_again(deleted: &record::Record, changes: &[Change]) -> bool {
     changes.iter().any(|change| {
         matches!(change, Change::Add(added)
-            if added.name.eq_ignore_ascii_case(&deleted.name) && added.rdata == deleted.rdata)
+            if added.name == deleted.name && added.rdata == deleted.rdata)
     })
 }
 
@@ -149,13 +140,14 @@ fn check_update_response(code: ResponseCode) -> Result<()> {
 mod tests {
     use super::*;
     use crate::diff::compute_changes;
+    use crate::dns::name;
     use crate::dns::record::format_rdata;
     use hickory_proto::rr::RData;
     use hickory_proto::rr::rdata::{A, CNAME, NS, SOA};
 
     fn rec(name: &str, ttl: u32, rdata: RData) -> record::Record {
         record::Record {
-            name: name.to_string(),
+            name: name::parse_absolute(name).unwrap(),
             ttl,
             rtype: rdata.record_type(),
             rdata,
@@ -167,16 +159,20 @@ mod tests {
     }
 
     fn ns(name: &str, ttl: u32, target: &str) -> record::Record {
-        rec(name, ttl, RData::NS(NS(Name::from_ascii(target).unwrap())))
+        rec(
+            name,
+            ttl,
+            RData::NS(NS(name::parse_absolute(target).unwrap())),
+        )
     }
 
     fn cname(name: &str, ttl: u32, target: &str) -> record::Record {
-        let target = Name::from_ascii(target).unwrap();
+        let target = name::parse_absolute(target).unwrap();
         rec(name, ttl, RData::CNAME(CNAME(target)))
     }
 
     fn soa(serial: u32, minimum: u32) -> record::Record {
-        let name = |name| Name::from_ascii(name).unwrap();
+        let name = |name| name::parse_absolute(name).unwrap();
         let data = SOA::new(
             name("ns1.example.com."),
             name("hostmaster.example.com."),
@@ -194,7 +190,7 @@ mod tests {
     /// TTL of an addition, the type and the data.
     fn update(current: &[record::Record], desired: &[record::Record]) -> Vec<String> {
         let changes = compute_changes(desired, current, &[]);
-        let message = update_message("example.com", &changes).unwrap();
+        let message = update_message(&name::parse_absolute("example.com").unwrap(), &changes);
         assert_eq!(message.updates().len(), changes.len());
         message
             .updates()
@@ -210,7 +206,7 @@ mod tests {
                 };
                 format!(
                     "{sign} {} {} {}",
-                    record.name(),
+                    name::show(record.name()),
                     record.record_type(),
                     format_rdata(record.data())
                 )
@@ -244,6 +240,73 @@ mod tests {
                 "+ 3600 ns4.example.com. A 192.0.2.4",
                 "- example.com. NS ns1.example.com.",
                 "- example.com. NS ns2.example.com.",
+            ],
+        );
+    }
+
+    #[test]
+    fn finds_the_name_servers_of_the_zone_in_another_case() {
+        assert_eq!(
+            update(
+                &[
+                    ns("EXAMPLE.com.", 3600, "ns1.example.net."),
+                    ns("EXAMPLE.com.", 3600, "ns2.example.net."),
+                ],
+                &[
+                    ns("example.com.", 7200, "NS2.example.net."),
+                    ns("example.com.", 7200, "ns3.example.net."),
+                ],
+            ),
+            [
+                "- EXAMPLE.com. NS ns2.example.net.",
+                "+ 7200 example.com. NS NS2.example.net.",
+                "+ 7200 example.com. NS ns3.example.net.",
+                "- EXAMPLE.com. NS ns1.example.net.",
+            ],
+        );
+    }
+
+    #[test]
+    fn sends_each_name_with_the_bytes_that_the_script_and_the_server_have() {
+        let zone = name::parse_absolute("Example.com").unwrap();
+        let changes = [
+            Change::Delete(cname(
+                "Old.0/25.a\\032b.example.com.",
+                3600,
+                "X.0/25.example.net.",
+            )),
+            Change::Add(cname("WWW.0/25.EXAMPLE.com.", 3600, "Web.example.net.")),
+        ];
+        let sent = update_message(&zone, &changes).to_vec().unwrap();
+        let received = Message::from_vec(&sent).unwrap();
+        // Names in the bytes of their labels, as the comparison of two `Name`
+        // doesn't see their case.
+        let labels = |name: &Name| -> Vec<Vec<u8>> { name.iter().map(<[u8]>::to_vec).collect() };
+        assert_eq!(
+            labels(received.queries()[0].name()),
+            [&b"Example"[..], b"com"]
+        );
+        let sent: Vec<_> = received
+            .updates()
+            .iter()
+            .map(|record| {
+                let target = record.data().as_cname().unwrap();
+                (labels(record.name()), labels(target))
+            })
+            .collect();
+        let bytes =
+            |labels: &[&[u8]]| -> Vec<Vec<u8>> { labels.iter().map(|l| l.to_vec()).collect() };
+        assert_eq!(
+            sent,
+            [
+                (
+                    bytes(&[b"Old", b"0/25", b"a b", b"example", b"com"]),
+                    bytes(&[b"X", b"0/25", b"example", b"net"]),
+                ),
+                (
+                    bytes(&[b"WWW", b"0/25", b"EXAMPLE", b"com"]),
+                    bytes(&[b"Web", b"example", b"net"]),
+                ),
             ],
         );
     }

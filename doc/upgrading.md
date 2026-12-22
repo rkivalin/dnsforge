@@ -88,6 +88,21 @@ versions are greater for apt, pacman and Homebrew alike. What changes:
   record, and the update of its zone failed; the changes now show these
   names in their punycode form, and `apply` changes them as any other
   ([Names](zones.md#names)).
+- **A name that the DNS can't have is an error of `dnsforge check`**, with
+  its line: one that is empty or has an empty label, as in `"www..lab"`, a
+  label of more than 63 bytes or a name of more than 255, and a space
+  written as itself. 0.x found it in the name of a record only when it
+  applied the zone, and never in a keep rule, which kept nothing. Correct
+  the name, or take out a rule that has kept nothing to leave the changes as
+  they are. Where a record points to the root, write `"."`, as in
+  `srv("_sip._tcp", 0, 0, 0, ".")`: 0.x took `""` for it too
+  ([Names](zones.md#names)).
+- **Three digits after a backslash in a name are a decimal number**, as in
+  the zone file of a server, where 0.x read and showed an octal one. The
+  changes show a space in a name as `\032`, where 0.x showed `\040`, and
+  `0/25` where it showed `0\/25`. Correct a name with such a number in the
+  zone files, and a script that looks for one in the output
+  ([Names](zones.md#names)).
 - **`caa()` refuses an empty value and `"."`**, which 0.x sent to the
   server as they are. Write `";"`, which 0.x refused, where no certificate
   authority may issue: `caa("@", "issue", ";")`. The next `apply` replaces

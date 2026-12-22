@@ -73,7 +73,38 @@ record and the names of the SOA record, is taken as it is written, never
 relative to the zone, so write it in full. The dot at its end makes no
 difference, and neither does upper or lower case: `"mail.example.com."` and
 `"mail.example.com"` are the same name, and `"mail"` is `mail.` at the
-root, not a name in the zone. The changes show it with the dot.
+root, not a name in the zone. `"@"` isn't the zone there, but an error. The
+changes show the name with the dot.
+
+A label, the part of a name between two dots, takes every printable ASCII
+character but a space: `"_dmarc"`, `"a+b"`, or `"0/25"`, as the delegation
+of a part of a reverse zone has it (RFC 2317). What can't stand for itself
+follows a backslash, as in the zone file of a server (RFC 1035), and a
+string of a script has each backslash twice:
+
+- `"first\\.last"` has a dot inside its one label, and `"a\\\\b"` a
+  backslash. Any other printable character that isn't a digit may follow a
+  backslash too, and is itself: `"\\@"` is a label of the one character
+  `@`, not the zone.
+- `"a\\032b"` has a space: three digits are a byte by its decimal value,
+  from `000` to `255`, and the only way to write one that isn't a printable
+  character.
+
+```rhai
+ns("0/25", "ns1.example.net.");
+cname("1", "1.0/25.2.0.192.in-addr.arpa.");
+keep("a\\032b", "TXT");
+```
+
+The changes show a name in the same form, with one backslash where a string
+has two, so a script can write any name that they show.
+
+A label has 63 bytes at most, and a whole name, with its zone, 255, a byte
+for each dot and one for its end included. dnsforge refuses a longer one,
+and an empty label, as in `"www..lab"`. A server may refuse more: by
+default, BIND takes no `/` or `_` in the name of an A, AAAA or MX record,
+nor in the name of the host that an MX, NS or SRV record points to
+([An update that BIND refuses](troubleshooting.md#an-update-that-bind-refuses)).
 
 An internationalized name is written in its punycode form, as the DNS has
 it: `"xn--bcher-kva"` for `bücher`. That goes for the zone, the names of its
@@ -259,10 +290,11 @@ soa("ns1.example.com.", "hostmaster.example.com.", #{
 `soa(mname, rname, params)` describes the SOA record of the zone: the
 primary name server, the mailbox of the zone's administrator with its `@`
 written as a dot, and a map of the four timers, in seconds, from 0 to
-2147483647 each. A timer that the map leaves out takes its default, the
-value shown above, so `#{}` gives all four. A key that isn't one of the
-four, as they are written here in lower case, is an error. The record's TTL
-is the one that `ttl()` set last.
+2147483647 each. A dot before the `@` is written with a backslash, as
+`"first\\.last.example.com."` for `first.last@example.com`. A timer that
+the map leaves out takes its default, the value shown above, so `#{}` gives
+all four. A key that isn't one of the four, as they are written here in
+lower case, is an error. The record's TTL is the one that `ttl()` set last.
 
 `soa()` takes no serial, and dnsforge compares the other fields and the
 TTL. A script without `soa()` leaves the SOA record as the server has it.

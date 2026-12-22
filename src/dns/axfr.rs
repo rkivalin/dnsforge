@@ -8,17 +8,17 @@ use futures_core::Stream;
 use hickory_client::client::Client;
 use hickory_proto::op::{MessageFinalizer, Query, ResponseCode};
 use hickory_proto::rr::Record as ProtoRecord;
-use hickory_proto::rr::{DNSClass, Name, RecordType};
+use hickory_proto::rr::{DNSClass, RecordType};
 use hickory_proto::tcp::TcpClientStream;
 use hickory_proto::xfer::{DnsHandle, DnsRequestOptions};
 
-use crate::dns::record::{Record, is_filtered_type};
+use crate::dns::record::{Record, ZoneDefinition, is_filtered_type};
 use crate::error::{Error, Result};
 
 /// Perform an AXFR zone transfer and return all records (filtered of DNSSEC types).
 pub async fn fetch_zone(
     server_addr: SocketAddr,
-    zone: &str,
+    zone: &ZoneDefinition,
     signer: Arc<dyn MessageFinalizer>,
 ) -> Result<Vec<Record>> {
     let timeout = Duration::from_secs(30);
@@ -38,12 +38,11 @@ pub async fn fetch_zone(
         let _ = bg.await;
     });
 
-    let zone_name = Name::from_ascii(zone)
-        .map_err(|e| Error::Dns(format!("invalid zone name '{zone}': {e}")))?;
+    let domain = &zone.domain;
 
     // A large zone arrives as multiple response messages, so consume the
     // response stream instead of client.query(), which returns only the first.
-    let mut query = Query::query(zone_name.clone(), RecordType::AXFR);
+    let mut query = Query::query(zone.name.clone(), RecordType::AXFR);
     query.set_query_class(DNSClass::IN);
     let mut options = DnsRequestOptions::default();
     options.use_edns = client.is_using_edns();
@@ -54,12 +53,12 @@ pub async fn fetch_zone(
 
     while let Some(response) = poll_fn(|cx| responses.as_mut().poll_next(cx)).await {
         let response =
-            response.map_err(|e| Error::Dns(format!("AXFR query for {zone} failed: {e}")))?;
+            response.map_err(|e| Error::Dns(format!("AXFR query for {domain} failed: {e}")))?;
 
         let rcode = response.response_code();
         if rcode != ResponseCode::NoError {
             return Err(Error::Dns(format!(
-                "AXFR for {zone} failed: server responded with {rcode}"
+                "AXFR for {domain} failed: server responded with {rcode}"
             )));
         }
 
@@ -70,13 +69,13 @@ pub async fn fetch_zone(
     }
 
     tracing::debug!(
-        "AXFR for {zone} received {} records in {messages} message(s)",
+        "AXFR for {domain} received {} records in {messages} message(s)",
         collector.records.len()
     );
 
     bg_handle.abort();
 
-    collector.finish(zone)
+    collector.finish(domain)
 }
 
 /// Accumulates AXFR answer records across response messages.
@@ -114,7 +113,7 @@ impl AxfrCollector {
             }
 
             self.records.push(Record {
-                name: rr.name().to_ascii(),
+                name: rr.name().clone(),
                 ttl: rr.ttl(),
                 rtype,
                 rdata: rr.data().clone(),
@@ -142,10 +141,12 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use hickory_proto::dnssec::rdata::{DNSSECRData, NSEC};
-    use hickory_proto::rr::RData;
+    use hickory_proto::op::Message;
     use hickory_proto::rr::rdata::{A, SOA};
+    use hickory_proto::rr::{Name, RData};
 
     use super::*;
+    use crate::dns::name::{parse_absolute, parse_in_zone};
 
     fn soa_rr() -> ProtoRecord {
         let name = Name::from_ascii("example.com.").unwrap();
@@ -184,7 +185,33 @@ mod tests {
         let owner = "sub.xn--bcher-kva.example.com.";
         assert!(c.ingest(&[soa_rr(), a_rr(owner, [192, 0, 2, 1]), soa_rr()]));
         let records = c.finish("example.com").unwrap();
-        assert_eq!(records[1].name, owner);
+        assert_eq!(records[1].name.to_ascii(), owner);
+    }
+
+    #[test]
+    fn takes_a_name_as_the_server_has_it_and_equal_to_the_one_of_a_script() {
+        let owner = Name::from_labels([&b"WWW"[..], b"0/25", b"a b", b"Example", b"com"]).unwrap();
+        let mut message = Message::new();
+        let a = RData::A(A(Ipv4Addr::from([192, 0, 2, 1])));
+        message.add_answers([
+            soa_rr(),
+            ProtoRecord::from_rdata(owner.clone(), 3600, a.clone()),
+            soa_rr(),
+        ]);
+        let received = Message::from_vec(&message.to_vec().unwrap()).unwrap();
+        let mut c = AxfrCollector::new();
+        assert!(c.ingest(received.answers()));
+        let record = c.finish("example.com").unwrap().remove(1);
+        assert!(record.name.eq_case(&owner), "{record}");
+
+        let zone = parse_absolute("example.com").unwrap();
+        let script = Record {
+            name: parse_in_zone("www.0/25.a\\032b", &zone).unwrap(),
+            ttl: 3600,
+            rtype: RecordType::A,
+            rdata: a,
+        };
+        assert_eq!(record, script);
     }
 
     #[test]
@@ -194,7 +221,11 @@ mod tests {
         assert!(c.ingest(&[a_rr("b.example.com.", [192, 0, 2, 2]), soa_rr()]));
         let records = c.finish("example.com").unwrap();
         assert_eq!(records.len(), 3);
-        assert!(records.iter().any(|r| r.name == "b.example.com."));
+        assert!(
+            records
+                .iter()
+                .any(|r| r.name.to_ascii() == "b.example.com.")
+        );
     }
 
     #[test]

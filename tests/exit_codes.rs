@@ -352,6 +352,51 @@ fn check_of_a_keep_rule_with_a_wrong_type_exits_with_1_and_names_the_line() {
 }
 
 #[test]
+fn check_of_what_is_no_name_exits_with_1_and_names_the_line() {
+    let sandbox = Sandbox::new("check-name");
+    for (call, message) in [
+        (
+            r#"a("web..lab", "192.0.2.10")"#,
+            "invalid DNS name 'web..lab': a label is empty, as with two dots in a row or a dot \
+             at the start",
+        ),
+        (
+            r#"keep("web lab", "A")"#,
+            "invalid DNS name 'web lab': a space is written as its number, \\032, which is \
+             \"\\\\032\" in a string",
+        ),
+    ] {
+        let script =
+            format!("server(\"192.0.2.53\");\nzone(\"example.com\", \"example-key\");\n{call};\n");
+        fs::write(sandbox.root.join("example.com.rhai"), script).unwrap();
+        let output = sandbox.run(1, &["check", "example.com.rhai"], "");
+        assert_eq!(output.stdout, "");
+        assert_eq!(
+            output.stderr,
+            format!(
+                "Error: script error in example.com.rhai: Runtime error: {message} \
+                 (line 3, position 1)\n"
+            )
+        );
+    }
+}
+
+#[test]
+fn check_of_a_name_with_a_slash_and_of_one_in_upper_case_exits_with_0() {
+    let sandbox = Sandbox::new("check-label");
+    let script = r#"server("192.0.2.53"); zone("0/25.2.0.192.in-addr.arpa", "example-key");
+        ns("0/28", "ns1.example.com."); cname("1", "1.0/28.2.0.192.in-addr.arpa.");
+        a("WWW", "192.0.2.10");"#;
+    fs::write(sandbox.root.join("example.com.rhai"), script).unwrap();
+    let output = sandbox.run(0, &["check", "example.com.rhai"], "");
+    assert_eq!(
+        output.stderr,
+        "example.com.rhai: 1 zone\n  0/25.2.0.192.in-addr.arpa (example-key, 3 records, 0 keep \
+         rules)\n"
+    );
+}
+
+#[test]
 fn check_of_files_that_import_each_other_exits_with_1_and_names_them() {
     let sandbox = Sandbox::new("check-cycle");
     for (file, script) in [
