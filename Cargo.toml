@@ -45,7 +45,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Paths
-dirs = "6"
+dirs = "7"
 
 # Encoding
 base64 = "0.23"
