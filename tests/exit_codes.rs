@@ -573,6 +573,47 @@ fn apply_whose_update_the_server_refuses_exits_with_1_and_names_both_causes() {
 }
 
 #[test]
+fn apply_of_more_than_one_update_holds_exits_with_1_and_applies_nothing() {
+    let sandbox = Sandbox::new("apply-too-long");
+    sandbox.add_key();
+    let server = start_server();
+    for (records, code, message) in [
+        (1500, 0, "Done.\n"),
+        (
+            5000,
+            1,
+            "Error: DNS error: the changes of example.com don't fit in one update, which has at \
+             most 65535 bytes; none was applied, so apply them in parts\n",
+        ),
+    ] {
+        let script = format!(
+            r#"server("{server}"); zone("example.com", "example-key");
+               for i in 1..={records} {{ a("host" + i, "192.0.2.11"); }}"#
+        );
+        fs::write(sandbox.root.join("example.com.rhai"), script).unwrap();
+        let output = sandbox.run(code, &["apply", "--no-confirm", "example.com.rhai"], "");
+        assert_eq!(output.stderr, message, "{records} records");
+    }
+}
+
+#[test]
+fn apply_of_a_string_that_is_too_long_exits_with_1_and_names_its_length() {
+    let sandbox = Sandbox::new("apply-long-string");
+    sandbox.add_key();
+    let script = format!(
+        r#"server("{}"); zone("example.com", "example-key"); txt("@", "{}");"#,
+        start_server(),
+        "x".repeat(256)
+    );
+    fs::write(sandbox.root.join("example.com.rhai"), script).unwrap();
+    let output = sandbox.run(1, &["apply", "--no-confirm", "example.com.rhai"], "");
+    assert_eq!(
+        output.stderr,
+        "Error: DNS error: DNS update failed: proto error: char data length exceeds 255: 256\n"
+    );
+}
+
+#[test]
 fn apply_that_finds_no_changes_exits_with_0() {
     let sandbox = Sandbox::new("apply-no-changes");
     sandbox.add_key();

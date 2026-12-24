@@ -73,7 +73,9 @@ and changes with it, as [The reference](#the-reference) says.
   checked. hickory-proto writes, signs, checks and reads the messages, and
   the connection is dnsforge's: hickory's own client drops messages that
   arrive faster than it hands them on. It has 30 seconds to connect, and 30
-  from the request to the end of the answer.
+  from the request to the end of the answer. It sends nothing of a request
+  that doesn't fit in one message with its signature, where hickory leaves
+  out what doesn't fit, the signature too.
 - `dns/axfr.rs` reads a zone, across as many messages as the server sends,
   up to the closing SOA record. `dns/update.rs` sends the changes of a zone
   as one update, with no prerequisite on what the zone holds, and turns the
@@ -160,10 +162,11 @@ cargo test --locked
   transfer from its messages (`dns/axfr.rs`, without a server), the answers of
   a server on the loopback interface: many messages at once, to another
   request, slow, cut off, wrongly signed, or unsigned from the first message or
-  after it (`dns/connection.rs`), the text of names (`dns/name.rs`), the name
-  of the key in a signature (`dns/tsig.rs`), the order of the changes in an
-  update, the bytes of its names and the message for each answer to one, or for
-  none (`dns/update.rs`), the names in the data and the TXT data of records
+  after it, and requests of every length near the limit, sent whole or not at
+  all (`dns/connection.rs`), the text of names (`dns/name.rs`), the name of the
+  key in a signature (`dns/tsig.rs`), the order of the changes in an update,
+  the bytes of its names and the message for each answer to one, or for none
+  (`dns/update.rs`), the names in the data and the TXT data of records
   (`dns/record.rs`), the names of the zones, records and keep rules that the
   functions of a script add, the range of each number that they take, the
   timers of `soa()`, the types that `keep()` takes and those that it
@@ -179,14 +182,15 @@ cargo test --locked
   "Exit codes" in `doc/running.md`, with what goes to the standard output
   and the standard error: `check`, `apply` with and without `--dry-run`,
   `key list`, `key add --no-password`, `key remove`, `--help`, `--version`
-  and wrong command lines. Each run has no terminal, so that a question for
-  a password fails rather than waits, and an empty environment but for
-  `HOME` and `XDG_DATA_HOME` in a temporary directory, which holds its
-  keystore, so the user's own is never read. The server of these tests is a
-  thread that listens on `127.0.0.1` and answers signed requests: a
-  transfer with a zone of one address, an update by accepting it, or by
-  refusing it in one test, without a look at its changes, and a request
-  that another key signed by refusing it.
+  and wrong command lines, and the updates that it doesn't send: one that is
+  too long, and one with a string of more than 255 bytes. Each run has no
+  terminal, so that a question for a password fails rather than waits, and an
+  empty environment but for `HOME` and `XDG_DATA_HOME` in a temporary
+  directory, which holds its keystore, so the user's own is never read. The
+  server of these tests is a thread that listens on `127.0.0.1` and answers
+  signed requests: a transfer with a zone of one address, an update by
+  accepting it, or by refusing it in one test, without a look at its changes,
+  and a request that another key signed by refusing it.
 - No test runs dnsforge against a real server, checks what a server makes
   of an update, asks for a password, or checks what else a function of a
   script adds: a change to those is tried against the DNS server of

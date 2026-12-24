@@ -98,10 +98,35 @@ before it have all of theirs ([Applying](running.md#applying)).
 | ---------------- | ---------------------------- |
 | `DNS error: update REFUSED by server: it doesn't let this key make these changes, or doesn't take the zone that they would leave; its log says why` | The server refused the update, all of it, and the zone is as it was. The answer has no reason, and the server's log does ([An update that BIND refuses](#an-update-that-bind-refuses)). The key itself is right: the server took its signature. |
 | `DNS error: DNS update failed: proto error: char data length exceeds 255: …` | A string of a TXT record has more than 255 bytes: split it into several strings ([Text](zones.md#text)). dnsforge sent nothing. |
+| `DNS error: the changes of … don't fit in one update, which has at most 65535 bytes; none was applied, so apply them in parts` | The changes of the zone that the message names are more than a DNS message holds. dnsforge sent nothing of them, and the zone is as it was ([Changes that don't fit in one update](#changes-that-dont-fit-in-one-update)). |
 | `DNS error: server is not authoritative for this zone (NOTAUTH)` | The server doesn't serve the zone, or not to this key. |
 | `DNS error: update name is not within the zone (NOTZONE)` | A record's name ends with a dot and is outside the zone. Names relative to the zone can't be outside it ([Names](zones.md#names)). |
 | `DNS error: server responded with …` | The server answered the update with another error, which it names. Its log says more. BIND answers `Server Failure` when it can't write the zone's journal, and logs `journal open failed`, and when the zone would have more records than its `max-records`, and logs `records in zone (…) exceeds max-records (…)`. |
 | `DNS error: update connection to … failed: …` | The server took the zone transfer but not the connection of the update. |
+
+### Changes that don't fit in one update
+
+An update is one DNS message, of at most 65535 bytes. The most changes of
+one kind that it holds, with short names such as `host1.example.com`:
+
+| Changes | At most, about |
+| ------- | -------------- |
+| A records added, or deleted | 2600 |
+| A records with a new TTL, each a deletion and an addition | 1400 |
+| AAAA records added | 1700 |
+| SRV records added | 1100 |
+| TXT records with a DKIM key of 2048 bits added | 150 |
+
+Long names and long data lower these numbers: about 900 A records fit when
+their names have 55 characters before the zone, in labels that differ from
+name to name. A parent that all of them share takes its room only once.
+
+Make the change in parts, each with its own `apply`: change, add or take out
+only some of the records in the zone file, apply, and go on with the next
+ones. Leave the others in the file as the server has them. **A record that
+the file leaves out is deleted from the server**, so never split the change
+by taking records out that are to stay. A dry run before each part shows
+what it deletes.
 
 ### An update that BIND refuses
 

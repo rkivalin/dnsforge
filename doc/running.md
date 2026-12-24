@@ -83,6 +83,10 @@ files and of the zones in them: if one update fails, dnsforge stops there,
 and the zones before it keep their changes. An update carries no
 condition on what the zone held when dnsforge read it, so a change that
 something else makes to the same records in the meantime can be undone.
+Changes that are more than one update holds, about 2600 added A records,
+are refused before anything of that zone is sent, and are made in parts
+([Changes that don't fit in one
+update](troubleshooting.md#changes-that-dont-fit-in-one-update)).
 
 ## Selecting zones
 

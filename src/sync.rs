@@ -139,7 +139,7 @@ pub async fn run(
             result.changes.len(),
             result.zone.label()
         );
-        update::apply_changes(server_addr, &result.zone.name, &result.changes, signer).await?;
+        update::apply_changes(server_addr, &result.zone, &result.changes, signer).await?;
     }
 
     eprintln!("Done.");

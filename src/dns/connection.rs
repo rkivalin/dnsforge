@@ -3,7 +3,8 @@ use std::net::SocketAddr;
 use std::time::{Duration, SystemTime};
 
 use hickory_proto::ProtoError;
-use hickory_proto::op::{Message, MessageFinalizer, MessageVerifier};
+use hickory_proto::op::{Header, Message, MessageFinalizer, MessageVerifier};
+use hickory_proto::serialize::binary::{BinDecodable, BinDecoder};
 use hickory_proto::xfer::DnsResponse;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -11,12 +12,30 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Why a request got no answer.
+#[derive(Debug, thiserror::Error)]
+pub enum ConnectionError {
+    /// The request and its signature are longer than the 65 535 bytes that a
+    /// message can have, and nothing of them was sent.
+    #[error("the request doesn't fit in one message")]
+    TooLong,
+
+    #[error(transparent)]
+    Proto(#[from] ProtoError),
+}
+
+impl From<io::Error> for ConnectionError {
+    fn from(error: io::Error) -> Self {
+        Self::Proto(error.into())
+    }
+}
+
 /// A TCP connection to a DNS server, for one signed request.
 pub struct Connection(TcpStream);
 
 impl Connection {
     /// Connects to a server, and gives up after 30 seconds.
-    pub async fn open(server: SocketAddr) -> Result<Self, ProtoError> {
+    pub async fn open(server: SocketAddr) -> Result<Self, ConnectionError> {
         let stream = timeout(TIMEOUT, TcpStream::connect(server))
             .await
             .map_err(io::Error::from)??;
@@ -26,20 +45,16 @@ impl Connection {
 
     /// Signs a request, whatever it asks, as a server whose views are chosen by
     /// the key needs, and sends it with an ID of its own.
+    ///
+    /// It sends nothing of a request that is too long for one message.
     pub async fn send(
         mut self,
         mut request: Message,
         signer: &dyn MessageFinalizer,
-    ) -> Result<Responses, ProtoError> {
+    ) -> Result<Responses, ConnectionError> {
         let deadline = Instant::now() + TIMEOUT;
         request.set_id(rand::random());
-        let now = SystemTime::UNIX_EPOCH
-            .elapsed()
-            .map_err(|_| ProtoError::from("Current time is before the Unix epoch."))?;
-        let verifier = request
-            .finalize(signer, now.as_secs() as u32)?
-            .ok_or_else(|| ProtoError::from("the request has no signature"))?;
-
+        let verifier = sign(&mut request, signer)?;
         let bytes = framed(&request)?;
         timeout_at(deadline, self.0.write_all(&bytes))
             .await
@@ -53,10 +68,35 @@ impl Connection {
     }
 }
 
+/// Signs a request, and gives what checks the signatures of its answer.
+fn sign(
+    request: &mut Message,
+    signer: &dyn MessageFinalizer,
+) -> Result<MessageVerifier, ConnectionError> {
+    let now = SystemTime::UNIX_EPOCH
+        .elapsed()
+        .map_err(|_| ProtoError::from("Current time is before the Unix epoch."))?;
+    match request.finalize(signer, now.as_secs() as u32) {
+        Ok(verifier) => {
+            verifier.ok_or_else(|| ProtoError::from("the request has no signature").into())
+        }
+        // hickory signs the bytes of the message and those of the signature's
+        // own fields as one: when the first alone can be written, the second
+        // don't fit.
+        Err(_) if request.to_vec().is_ok() => Err(ConnectionError::TooLong),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// The bytes of a message after their length, as TCP carries it.
-fn framed(message: &Message) -> Result<Vec<u8>, ProtoError> {
+fn framed(message: &Message) -> Result<Vec<u8>, ConnectionError> {
     let bytes = message.to_vec()?;
-    let length = u16::try_from(bytes.len()).map_err(|e| ProtoError::from(e.to_string()))?;
+    // hickory leaves out the records that don't fit, the signature among them,
+    // and marks the message as truncated.
+    if Header::read(&mut BinDecoder::new(&bytes))?.truncated() {
+        return Err(ConnectionError::TooLong);
+    }
+    let length = u16::try_from(bytes.len()).map_err(|_| ConnectionError::TooLong)?;
     Ok([&length.to_be_bytes()[..], &bytes].concat())
 }
 
@@ -73,18 +113,20 @@ impl Responses {
     /// 30 seconds have passed since the request.
     ///
     /// It skips a message that answers another request, or that is none.
-    pub async fn next(&mut self) -> Result<Option<DnsResponse>, ProtoError> {
+    pub async fn next(&mut self) -> Result<Option<DnsResponse>, ConnectionError> {
         match timeout_at(self.deadline, self.receive()).await {
             Ok(response) => response.map(Some),
             Err(_) => Ok(None),
         }
     }
 
-    async fn receive(&mut self) -> Result<DnsResponse, ProtoError> {
+    async fn receive(&mut self) -> Result<DnsResponse, ConnectionError> {
         loop {
             let bytes = self.read().await?;
             match Message::from_vec(&bytes) {
-                Ok(message) if message.id() == self.id => return (self.verifier)(&bytes),
+                Ok(message) if message.id() == self.id => {
+                    return Ok((self.verifier)(&bytes)?);
+                }
                 Ok(message) => tracing::debug!("skipping an answer to request {}", message.id()),
                 Err(e) => tracing::debug!("skipping an answer that can't be read: {e}"),
             }
@@ -219,6 +261,76 @@ mod tests {
                 Ok(None) => return (numbers, "no answer".to_string()),
                 Err(e) => return (numbers, e.to_string()),
             }
+        }
+    }
+
+    /// A request of `length` bytes without a signature.
+    fn request_of(length: usize) -> Message {
+        let mut request = request();
+        let name = Name::from_ascii("example.com.").unwrap();
+        let mut left = length - request.to_vec().unwrap().len();
+        while left > 0 {
+            // A record of one string has 13 bytes more than its text.
+            let text = match left {
+                ..=213 => left - 13,
+                214..=300 => 50,
+                _ => 200,
+            };
+            let data = RData::TXT(TXT::new(vec!["x".repeat(text)]));
+            request.add_answer(Record::from_rdata(name.clone(), 3600, data));
+            left -= text + 13;
+        }
+        assert_eq!(request.to_vec().unwrap().len(), length);
+        request
+    }
+
+    #[test]
+    fn signs_and_writes_a_request_of_every_length_whole_or_not_at_all() {
+        let bytes = |mut request: Message| {
+            let _verifier = sign(&mut request, &*signer())?;
+            framed(&request)
+        };
+        let signature = bytes(request_of(500)).unwrap().len() - 2 - 500;
+        let key = Name::from_ascii("example-key.").unwrap();
+        let verifier = TSigner::new(SECRET.to_vec(), TsigAlgorithm::HmacSha256, key, 300).unwrap();
+        for length in 65535 - 2 * signature..=65535 {
+            let request = request_of(length);
+            let records = request.answers().len();
+            match bytes(request) {
+                Ok(bytes) => {
+                    assert_eq!(
+                        bytes[..2],
+                        u16::try_from(bytes.len() - 2).unwrap().to_be_bytes()
+                    );
+                    assert_eq!(bytes.len() - 2, length + signature);
+                    let sent = Message::from_vec(&bytes[2..]).unwrap();
+                    assert_eq!(sent.answers().len(), records);
+                    verifier
+                        .verify_message_byte(None, &bytes[2..], true)
+                        .unwrap();
+                }
+                Err(ConnectionError::TooLong) => assert!(length + signature > 65535, "{length}"),
+                Err(e) => panic!("{length}: {e}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn sends_nothing_of_a_request_that_is_too_long() {
+        for length in [65500, 65535] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let connection = Connection::open(address).await.unwrap();
+            let error = connection
+                .send(request_of(length), &*signer())
+                .await
+                .err()
+                .unwrap();
+            assert!(matches!(error, ConnectionError::TooLong), "{error}");
+            let mut sent = Vec::new();
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.read_to_end(&mut sent).await.unwrap();
+            assert!(sent.is_empty(), "{} bytes", sent.len());
         }
     }
 

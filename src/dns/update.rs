@@ -5,14 +5,15 @@ use hickory_proto::op::{
 };
 use hickory_proto::rr::{DNSClass, Name, Record, RecordType};
 
-use crate::dns::connection::Connection;
-use crate::dns::record::{self, Change};
+use crate::dns::connection::{Connection, ConnectionError};
+use crate::dns::record::{self, Change, ZoneDefinition};
 use crate::error::{Error, Result};
 
-/// Apply a set of changes to a DNS zone via RFC 2136 dynamic update.
+/// Apply a set of changes to a DNS zone via one RFC 2136 dynamic update, or
+/// send nothing if they don't fit in one.
 pub async fn apply_changes(
     server_addr: SocketAddr,
-    zone: &Name,
+    zone: &ZoneDefinition,
     changes: &[Change],
     signer: &dyn MessageFinalizer,
 ) -> Result<()> {
@@ -24,9 +25,16 @@ pub async fn apply_changes(
         .await
         .map_err(|e| Error::Dns(format!("update connection to {server_addr} failed: {e}")))?;
 
-    let failed = |e| Error::Dns(format!("DNS update failed: {e}"));
+    let failed = |e| match e {
+        ConnectionError::TooLong => Error::Dns(format!(
+            "the changes of {} don't fit in one update, which has at most 65535 bytes; none was \
+             applied, so apply them in parts",
+            zone.label()
+        )),
+        e => Error::Dns(format!("DNS update failed: {e}")),
+    };
     let response = connection
-        .send(update_message(zone, changes), signer)
+        .send(update_message(&zone.name, changes), signer)
         .await
         .map_err(failed)?
         .next()
