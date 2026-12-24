@@ -15,7 +15,6 @@ panic = "abort"
 [dependencies]
 # DNS
 hickory-proto = { version = "0.25", features = ["dnssec-ring"] }
-hickory-client = "0.25"
 
 # CLI
 clap = { version = "4", features = ["derive"] }
@@ -49,9 +48,6 @@ dirs = "7"
 
 # Encoding
 base64 = "0.23"
-
-# Futures
-futures-core = "0.3"
 
 [dev-dependencies]
 # What src/reference.rs needs, in the tests alone

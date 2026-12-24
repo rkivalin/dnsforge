@@ -68,17 +68,21 @@ and changes with it, as [The reference](#the-reference) says.
   `keep()` rule names, one type of a name or every type, and compares the
   SOA record without its serial, sending a changed one with the server's
   serial plus one, as a server ignores one whose serial isn't greater.
-- `dns/axfr.rs` reads a zone over TCP, across as many messages as the
-  server sends, up to the closing SOA record. `dns/update.rs` sends the
-  changes of a zone as one update over TCP, with no prerequisite on what
-  the zone holds, and turns the server's answer into an error. The update
-  has the changes in the order that `diff.rs` gives them and `display.rs`
-  prints, deletions first, but for the name servers that leave the zone
-  itself, which it deletes last.
+- `dns/connection.rs` sends one signed request over a TCP connection of its
+  own and gives every message of the answer, each with its signature
+  checked. hickory-proto writes, signs, checks and reads the messages, and
+  the connection is dnsforge's: hickory's own client drops messages that
+  arrive faster than it hands them on. It has 30 seconds to connect, and 30
+  from the request to the end of the answer.
+- `dns/axfr.rs` reads a zone, across as many messages as the server sends,
+  up to the closing SOA record. `dns/update.rs` sends the changes of a zone
+  as one update, with no prerequisite on what the zone holds, and turns the
+  server's answer into an error. The update has the changes in the order
+  that `diff.rs` gives them and `display.rs` prints, deletions first, but
+  for the name servers that leave the zone itself, which it deletes last.
   `dns/tsig.rs` signs every message with the zone's key, the transfer too,
   as a server whose views are chosen by the key needs: HMAC-SHA256, -SHA384
-  or -SHA512, with 300 seconds of fudge. Each connection has a timeout of
-  30 seconds.
+  or -SHA512, with 300 seconds of fudge.
 - `keystore.rs` reads and writes the keystore, `keys.txt` in the `dnsforge`
   folder of `dirs::data_dir()`, a line for each key with five fields
   separated by colons, through a temporary file that has the mode `0600`
@@ -152,22 +156,25 @@ cargo test --locked
 - The tests need no network but the loopback interface, no DNS server and
   no terminal, but they need the whole checkout: the tests of the reference
   read `doc/` and `examples/`. They cover the comparison of records
-  (`diff.rs`), the collection of a zone transfer from its messages
-  (`dns/axfr.rs`, without a server), the text of names (`dns/name.rs`), the
-  name of the key in a signature (`dns/tsig.rs`), the order of the changes
-  in an update, the bytes of its names and the message for each answer to
-  one (`dns/update.rs`), the names in the data and the TXT data of records
+  (`diff.rs`), the bytes of the question for a zone and the collection of a
+  transfer from its messages (`dns/axfr.rs`, without a server), the answers of
+  a server on the loopback interface: many messages at once, to another
+  request, slow, cut off, wrongly signed, or unsigned from the first message or
+  after it (`dns/connection.rs`), the text of names (`dns/name.rs`), the name
+  of the key in a signature (`dns/tsig.rs`), the order of the changes in an
+  update, the bytes of its names and the message for each answer to one, or for
+  none (`dns/update.rs`), the names in the data and the TXT data of records
   (`dns/record.rs`), the names of the zones, records and keep rules that the
   functions of a script add, the range of each number that they take, the
   timers of `soa()`, the types that `keep()` takes and those that it
   refuses, and a `ttl()` before the first `zone()` (`script/builtins.rs`),
-  the encryption of the keystore, with a blob that older crates encrypted and that a keystore on disk may
-  still hold, the mode of its temporary file, the lines of it that can't be
-  read, and the forms of BIND's key files (`keystore.rs`), `import` from
-  the folder of the file that it is in and in a block, the limit of a chain
-  of them, and the limit of operations, which leaves room for 25 000 records
-  written out, which write files in the temporary directory
-  (`script/mod.rs`), `--version`, and the reference.
+  the encryption of the keystore, with a blob that older crates encrypted
+  and that a keystore on disk may still hold, the mode of its temporary
+  file, the lines of it that can't be read, and the forms of BIND's key
+  files (`keystore.rs`), `import` from the folder of the file that it is in
+  and in a block, the limit of a chain of them, and the limit of operations,
+  which leaves room for 25 000 records written out, which write files in the
+  temporary directory (`script/mod.rs`), `--version`, and the reference.
 - `tests/exit_codes.rs` runs the binary and checks each exit code of
   "Exit codes" in `doc/running.md`, with what goes to the standard output
   and the standard error: `check`, `apply` with and without `--dry-run`,

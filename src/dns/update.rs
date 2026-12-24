@@ -1,15 +1,11 @@
 use std::net::SocketAddr;
-use std::sync::Arc;
-use std::time::Duration;
 
-use hickory_client::client::Client;
 use hickory_proto::op::{
     Message, MessageFinalizer, MessageType, OpCode, Query, ResponseCode, UpdateMessage,
 };
 use hickory_proto::rr::{DNSClass, Name, Record, RecordType};
-use hickory_proto::tcp::TcpClientStream;
-use hickory_proto::xfer::DnsHandle;
 
+use crate::dns::connection::Connection;
 use crate::dns::record::{self, Change};
 use crate::error::{Error, Result};
 
@@ -18,45 +14,26 @@ pub async fn apply_changes(
     server_addr: SocketAddr,
     zone: &Name,
     changes: &[Change],
-    signer: Arc<dyn MessageFinalizer>,
+    signer: &dyn MessageFinalizer,
 ) -> Result<()> {
     if changes.is_empty() {
         return Ok(());
     }
 
-    let message = update_message(zone, changes);
-    let timeout = Duration::from_secs(30);
-
-    let (stream, sender) = TcpClientStream::new::<hickory_proto::runtime::TokioRuntimeProvider>(
-        server_addr,
-        None,
-        Some(timeout),
-        Default::default(),
-    );
-
-    let (client, bg) = Client::with_timeout(stream, sender, timeout, Some(signer))
+    let connection = Connection::open(server_addr)
         .await
         .map_err(|e| Error::Dns(format!("update connection to {server_addr} failed: {e}")))?;
 
-    let bg_handle = tokio::spawn(async move {
-        let _ = bg.await;
-    });
+    let failed = |e| Error::Dns(format!("DNS update failed: {e}"));
+    let response = connection
+        .send(update_message(zone, changes), signer)
+        .await
+        .map_err(failed)?
+        .next()
+        .await
+        .map_err(failed)?;
 
-    // Send the update
-    use futures_core::Stream;
-    use std::pin::Pin;
-    use std::task::Poll;
-    let mut stream = client.send(message);
-    let response =
-        std::future::poll_fn(|cx| -> Poll<Option<_>> { Pin::new(&mut stream).poll_next(cx) })
-            .await
-            .ok_or_else(|| Error::Dns("DNS update: no response".into()))?
-            .map_err(|e| Error::Dns(format!("DNS update failed: {e}")))?;
-
-    check_update_response(response.response_code())?;
-
-    bg_handle.abort();
-    Ok(())
+    check_update_response(response.map(|response| response.response_code()))
 }
 
 /// Builds the one update that makes all the changes of a zone.
@@ -116,9 +93,12 @@ fn is_added_again(deleted: &record::Record, changes: &[Change]) -> bool {
     })
 }
 
-/// Turns the response code of an update into an error. A server has nothing but
-/// the code to say why it refuses one.
-fn check_update_response(code: ResponseCode) -> Result<()> {
+/// Turns the response code of an update, or the lack of an answer, into an
+/// error. A server has nothing but the code to say why it refuses one.
+fn check_update_response(code: Option<ResponseCode>) -> Result<()> {
+    let Some(code) = code else {
+        return Err(Error::Dns("DNS update: no response".into()));
+    };
     match code {
         ResponseCode::NoError => Ok(()),
         ResponseCode::Refused => Err(Error::Dns(
@@ -416,7 +396,7 @@ mod tests {
 
     #[test]
     fn says_of_each_response_code_what_the_server_answered() {
-        assert!(check_update_response(ResponseCode::NoError).is_ok());
+        assert!(check_update_response(Some(ResponseCode::NoError)).is_ok());
         for (code, expected) in [
             (
                 ResponseCode::Refused,
@@ -444,8 +424,14 @@ mod tests {
                 "DNS error: server responded with Not Implemented",
             ),
         ] {
-            let error = check_update_response(code).unwrap_err().to_string();
+            let error = check_update_response(Some(code)).unwrap_err().to_string();
             assert_eq!(error, expected, "{code:?}");
         }
+    }
+
+    #[test]
+    fn takes_an_update_without_an_answer_for_a_failure() {
+        let error = check_update_response(None).unwrap_err().to_string();
+        assert_eq!(error, "DNS error: DNS update: no response");
     }
 }

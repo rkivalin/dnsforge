@@ -10,18 +10,12 @@ use hickory_proto::rr::{Name, RData, Record};
 use crate::error::{Error, Result};
 use crate::keystore::TsigKey;
 
-/// Wrapper around TSigner that signs all messages, not just updates.
-///
-/// The default TSigner only signs Update/Notify/AXFR/IXFR messages. This wrapper
-/// overrides `should_finalize_message` to always return true, so regular queries
-/// are also TSIG-signed. This is needed when the DNS server uses TSIG keys for
-/// view selection.
-///
-/// Its verifier says when the server refused the signature of the request,
-/// which the one of TSigner reports as a truncated signature of the response.
-struct AlwaysSignTsig(TSigner);
+/// A signer whose verifier says when the server refused the signature of the
+/// request, which the one of TSigner reports as a truncated signature of the
+/// response.
+struct Signer(TSigner);
 
-impl MessageFinalizer for AlwaysSignTsig {
+impl MessageFinalizer for Signer {
     fn finalize_message(
         &self,
         message: &Message,
@@ -43,10 +37,6 @@ impl MessageFinalizer for AlwaysSignTsig {
             })
         });
         Ok((records, verifier))
-    }
-
-    fn should_finalize_message(&self, _message: &Message) -> bool {
-        true
     }
 }
 
@@ -80,7 +70,7 @@ pub fn create_signer(key: &TsigKey) -> Result<Arc<dyn MessageFinalizer>> {
     let signer = TSigner::new(key.secret.clone(), algorithm, signer_name, 300)
         .map_err(|e| Error::Dns(format!("failed to create TSIG signer: {e}")))?;
 
-    Ok(Arc::new(AlwaysSignTsig(signer)))
+    Ok(Arc::new(Signer(signer)))
 }
 
 #[cfg(test)]

@@ -1,17 +1,10 @@
-use std::future::poll_fn;
 use std::net::SocketAddr;
-use std::pin::pin;
-use std::sync::Arc;
-use std::time::Duration;
 
-use futures_core::Stream;
-use hickory_client::client::Client;
-use hickory_proto::op::{MessageFinalizer, Query, ResponseCode};
-use hickory_proto::rr::Record as ProtoRecord;
-use hickory_proto::rr::{DNSClass, RecordType};
-use hickory_proto::tcp::TcpClientStream;
-use hickory_proto::xfer::{DnsHandle, DnsRequestOptions};
+use hickory_proto::op::update_message::MAX_PAYLOAD_LEN;
+use hickory_proto::op::{Edns, Message, MessageFinalizer, Query, ResponseCode};
+use hickory_proto::rr::{Name, Record as ProtoRecord, RecordType};
 
+use crate::dns::connection::Connection;
 use crate::dns::record::{Record, ZoneDefinition, is_filtered_type};
 use crate::error::{Error, Result};
 
@@ -19,42 +12,23 @@ use crate::error::{Error, Result};
 pub async fn fetch_zone(
     server_addr: SocketAddr,
     zone: &ZoneDefinition,
-    signer: Arc<dyn MessageFinalizer>,
+    signer: &dyn MessageFinalizer,
 ) -> Result<Vec<Record>> {
-    let timeout = Duration::from_secs(30);
-
-    let (stream, sender) = TcpClientStream::new::<hickory_proto::runtime::TokioRuntimeProvider>(
-        server_addr,
-        None,
-        Some(timeout),
-        Default::default(),
-    );
-
-    let (client, bg) = Client::with_timeout(stream, sender, timeout, Some(signer))
+    let connection = Connection::open(server_addr)
         .await
         .map_err(|e| Error::Dns(format!("AXFR connection to {server_addr} failed: {e}")))?;
 
-    let bg_handle = tokio::spawn(async move {
-        let _ = bg.await;
-    });
-
     let domain = &zone.domain;
+    let failed = |e| Error::Dns(format!("AXFR query for {domain} failed: {e}"));
 
-    // A large zone arrives as multiple response messages, so consume the
-    // response stream instead of client.query(), which returns only the first.
-    let mut query = Query::query(zone.name.clone(), RecordType::AXFR);
-    query.set_query_class(DNSClass::IN);
-    let mut options = DnsRequestOptions::default();
-    options.use_edns = client.is_using_edns();
-
-    let mut responses = pin!(client.lookup(query, options));
+    let mut responses = connection
+        .send(transfer_request(&zone.name), signer)
+        .await
+        .map_err(failed)?;
     let mut collector = AxfrCollector::new();
     let mut messages = 0usize;
 
-    while let Some(response) = poll_fn(|cx| responses.as_mut().poll_next(cx)).await {
-        let response =
-            response.map_err(|e| Error::Dns(format!("AXFR query for {domain} failed: {e}")))?;
-
+    while let Some(response) = responses.next().await.map_err(failed)? {
         let rcode = response.response_code();
         if rcode != ResponseCode::NoError {
             return Err(Error::Dns(format!(
@@ -73,9 +47,19 @@ pub async fn fetch_zone(
         collector.records.len()
     );
 
-    bg_handle.abort();
-
     collector.finish(domain)
+}
+
+/// Builds the question for all records of a zone.
+fn transfer_request(zone: &Name) -> Message {
+    let mut edns = Edns::new();
+    edns.set_max_payload(MAX_PAYLOAD_LEN);
+    let mut message = Message::new();
+    message
+        .add_query(Query::query(zone.clone(), RecordType::AXFR))
+        .set_recursion_desired(true)
+        .set_edns(edns);
+    message
 }
 
 /// Accumulates AXFR answer records across response messages.
@@ -141,9 +125,8 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use hickory_proto::dnssec::rdata::{DNSSECRData, NSEC};
-    use hickory_proto::op::Message;
+    use hickory_proto::rr::RData;
     use hickory_proto::rr::rdata::{A, SOA};
-    use hickory_proto::rr::{Name, RData};
 
     use super::*;
     use crate::dns::name::{parse_absolute, parse_in_zone};
@@ -168,6 +151,22 @@ mod tests {
             3600,
             RData::A(A(Ipv4Addr::from(ip))),
         )
+    }
+
+    #[test]
+    fn asks_for_the_zone_with_edns_and_recursion_desired() {
+        let zone = Name::from_ascii("Example.com.").unwrap();
+        let request = transfer_request(&zone).to_vec().unwrap();
+        let expected = [
+            // no ID yet, RD, one question and one additional record
+            &b"\0\0\x01\0\0\x01\0\0\0\0\0\x01"[..],
+            // Example.com. AXFR IN
+            b"\x07Example\x03com\0\0\xfc\0\x01",
+            // . OPT, with a payload of 1232 bytes
+            b"\0\0\x29\x04\xd0\0\0\0\0\0\0",
+        ]
+        .concat();
+        assert_eq!(request, expected);
     }
 
     #[test]

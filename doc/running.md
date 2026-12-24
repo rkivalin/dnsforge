@@ -112,7 +112,7 @@ standard output is a terminal, and `always` and `never` do what they say.
 runs, the keys it loads, the zones it reads and how many records each has,
 and the updates it sends. `-v` logs dnsforge at the debug level, `-vv` at
 the trace level, and `-vvv` the libraries that it uses as well, such as
-its DNS client. With `-v`, `RUST_LOG` in the environment replaces the
+its DNS library. With `-v`, `RUST_LOG` in the environment replaces the
 levels that the `-v` give, as in `RUST_LOG=dnsforge=info`.
 
 The log is colored even when it isn't written to a terminal. `NO_COLOR`

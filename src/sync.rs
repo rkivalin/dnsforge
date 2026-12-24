@@ -65,7 +65,7 @@ pub async fn run(
     let mut results = Vec::new();
     for zone in all_zones {
         let server_addr = resolve_server(&zone.server)?;
-        let signer = signers[&zone.key_name].clone();
+        let signer = &*signers[&zone.key_name];
 
         tracing::info!("fetching zone {} from {}", zone.label(), zone.server);
         let current_records = axfr::fetch_zone(server_addr, &zone, signer).await?;
@@ -132,7 +132,7 @@ pub async fn run(
         }
 
         let server_addr = resolve_server(&result.zone.server)?;
-        let signer = signers[&result.zone.key_name].clone();
+        let signer = &*signers[&result.zone.key_name];
 
         tracing::info!(
             "applying {} changes to {}",
