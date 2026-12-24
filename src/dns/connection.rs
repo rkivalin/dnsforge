@@ -58,8 +58,7 @@ impl Connection {
     ) -> Result<Responses, ConnectionError> {
         let deadline = Instant::now() + TIMEOUT;
         request.set_id(rand::random());
-        let verifier = sign(&mut request, signer)?;
-        let bytes = framed(&request)?;
+        let (bytes, verifier) = encode(&mut request, signer)?;
         timeout_at(deadline, self.0.write_all(&bytes))
             .await
             .map_err(io::Error::from)??;
@@ -70,6 +69,19 @@ impl Connection {
             deadline,
         })
     }
+}
+
+/// Signs a request, and gives its bytes as [`Connection::send`] sends them, with
+/// what checks the signatures of its answer.
+///
+/// [`ConnectionError::TooLong`] says that it doesn't fit in one message. Whether
+/// it does depends neither on its ID nor on the time.
+pub fn encode(
+    request: &mut Message,
+    signer: &dyn MessageFinalizer,
+) -> Result<(Vec<u8>, MessageVerifier), ConnectionError> {
+    let verifier = sign(request, signer)?;
+    Ok((framed(request)?, verifier))
 }
 
 /// Signs a request, and gives what checks the signatures of its answer.
@@ -317,10 +329,7 @@ pub(super) mod tests {
 
     #[test]
     fn signs_and_writes_a_request_of_every_length_whole_or_not_at_all() {
-        let bytes = |mut request: Message| {
-            let _verifier = sign(&mut request, &*signer())?;
-            framed(&request)
-        };
+        let bytes = |mut request: Message| Ok(encode(&mut request, &*signer())?.0);
         let signature = bytes(request_of(500)).unwrap().len() - 2 - 500;
         let key = Name::from_ascii("example-key.").unwrap();
         let verifier = TSigner::new(SECRET.to_vec(), TsigAlgorithm::HmacSha256, key, 300).unwrap();
