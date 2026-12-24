@@ -129,6 +129,7 @@ mod tests {
     use hickory_proto::rr::rdata::{A, SOA};
 
     use super::*;
+    use crate::dns::connection::tests;
     use crate::dns::name::{parse_absolute, parse_in_zone};
 
     fn soa_rr() -> ProtoRecord {
@@ -167,6 +168,40 @@ mod tests {
         ]
         .concat();
         assert_eq!(request, expected);
+    }
+
+    #[tokio::test]
+    async fn refuses_a_transfer_with_an_error_in_any_of_its_messages() {
+        let zone = ZoneDefinition {
+            server: String::new(),
+            domain: "example.com".to_string(),
+            name: Name::from_ascii("example.com.").unwrap(),
+            key_name: String::new(),
+            view: None,
+            records: Vec::new(),
+            keeps: Vec::new(),
+        };
+        for error in [None, Some(0), Some(1), Some(2)] {
+            let records = [soa_rr(), a_rr("a.example.com.", [192, 0, 2, 1]), soa_rr()];
+            let messages = records.into_iter().enumerate().map(|(number, record)| {
+                let mut message = Message::new();
+                message.add_answer(record);
+                if error == Some(number) {
+                    message.set_response_code(ResponseCode::Refused);
+                }
+                message
+            });
+            let server = tests::serve_messages(messages.collect()).await;
+            let result = fetch_zone(server, &zone, &*tests::signer()).await;
+            match error {
+                None => assert_eq!(result.unwrap().len(), 2),
+                Some(number) => assert_eq!(
+                    result.unwrap_err().to_string(),
+                    "DNS error: AXFR for example.com failed: server responded with Query Refused",
+                    "message {number}"
+                ),
+            }
+        }
     }
 
     #[test]

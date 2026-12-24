@@ -161,16 +161,16 @@ cargo test --locked
   no terminal, but they need the whole checkout: the tests of the reference
   read `doc/` and `examples/`. They cover the comparison of records
   (`diff.rs`), the bytes of the question for a zone and the collection of a
-  transfer from its messages (`dns/axfr.rs`, without a server), the answers
-  of a server on the loopback interface: many messages at once, to another
-  request, slow, cut off, unreadable, wrongly signed, or unsigned from the
-  first message or after it, and requests of every length near the limit,
-  sent whole or not at all (`dns/connection.rs`), the text of names
-  (`dns/name.rs`), the name of the key in a signature (`dns/tsig.rs`), the
-  order of the changes in an update, the bytes of its names and the message
-  for each answer to one, or for none (`dns/update.rs`), the names in the
-  data and the TXT data of records (`dns/record.rs`), the names of the
-  zones, records and keep rules that the
+  transfer from its messages, and an error in any message of one
+  (`dns/axfr.rs`), the answers of a server on the loopback interface: many
+  messages at once, to another request, slow, cut off, unreadable, wrongly
+  signed, or unsigned from the first message or after it, and requests of
+  every length near the limit, sent whole or not at all
+  (`dns/connection.rs`), the text of names (`dns/name.rs`), the name of the
+  key in a signature (`dns/tsig.rs`), the order of the changes in an update,
+  the bytes of its names and the message for each answer to one, or for none
+  (`dns/update.rs`), the names in the data and the TXT data of records
+  (`dns/record.rs`), the names of the zones, records and keep rules that the
   functions of a script add, the range of each number that they take, the
   timers of `soa()`, the types that `keep()` takes and those that it
   refuses, and a `ttl()` before the first `zone()` (`script/builtins.rs`),
@@ -191,9 +191,10 @@ cargo test --locked
   empty environment but for `HOME` and `XDG_DATA_HOME` in a temporary
   directory, which holds its keystore, so the user's own is never read. The
   server of these tests is a thread that listens on `127.0.0.1` and answers
-  signed requests: a transfer with a zone of one address, an update by
-  accepting it, or by refusing it in one test, without a look at its changes,
-  and a request that another key signed by refusing it.
+  signed requests: a transfer with a zone of one address, or with an error for
+  another zone, an update by accepting it, or by refusing it in one test,
+  without a look at its changes, and a request that another key signed by
+  refusing it.
 - No test runs dnsforge against a real server, checks what a server makes
   of an update, asks for a password, or checks what else a function of a
   script adds: a change to those is tried against the DNS server of

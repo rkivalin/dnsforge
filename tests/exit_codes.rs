@@ -160,8 +160,8 @@ fn start_server_that_answers_updates(code: ResponseCode) -> SocketAddr {
     address
 }
 
-/// Answers one request, an update with `update`, and refuses one that
-/// `example-key` didn't sign.
+/// Answers one request, a transfer with the zone `example.com` alone and an
+/// update with `update`, and refuses one that `example-key` didn't sign.
 fn answer(mut stream: TcpStream, update: ResponseCode) -> io::Result<()> {
     let mut length = [0; 2];
     stream.read_exact(&mut length)?;
@@ -182,8 +182,11 @@ fn answer(mut stream: TcpStream, update: ResponseCode) -> io::Result<()> {
         .set_message_type(MessageType::Response)
         .set_op_code(request.op_code())
         .add_queries(request.queries().to_vec());
-    if request.queries()[0].query_type() == RecordType::AXFR {
-        let zone = Name::from_ascii("example.com.").unwrap();
+    let zone = Name::from_ascii("example.com.").unwrap();
+    let question = &request.queries()[0];
+    if question.query_type() == RecordType::AXFR && *question.name() != zone {
+        response.set_response_code(ResponseCode::NotAuth);
+    } else if question.query_type() == RecordType::AXFR {
         let ns = Name::from_ascii("ns1.example.com.").unwrap();
         let mailbox = Name::from_ascii("hostmaster.example.com.").unwrap();
         let soa = RData::SOA(SOA::new(ns, mailbox, 1, 3600, 600, 86400, 300));
@@ -556,6 +559,22 @@ fn apply_exits_with_0_when_it_applies_and_when_it_is_answered_no() {
         );
         assert_eq!(output.stderr, stderr, "{args:?} answered {input:?}");
     }
+}
+
+#[test]
+fn apply_of_a_zone_that_the_server_does_not_serve_exits_with_1_and_the_response_code() {
+    let sandbox = Sandbox::new("apply-not-served");
+    sandbox.add_key();
+    let script = format!(
+        r#"server("{}"); zone("example.net", "example-key"); a("www", "192.0.2.10");"#,
+        start_server()
+    );
+    fs::write(sandbox.root.join("example.net.rhai"), script).unwrap();
+    let output = sandbox.run(1, &["apply", "--no-confirm", "example.net.rhai"], "");
+    assert_eq!(
+        output.stderr,
+        "Error: DNS error: AXFR for example.net failed: server responded with Not authorized\n"
+    );
 }
 
 #[test]

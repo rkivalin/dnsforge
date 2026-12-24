@@ -161,7 +161,7 @@ impl Responses {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
 
     use hickory_proto::dnssec::rdata::tsig::{TSIG, TsigAlgorithm, make_tsig_record};
@@ -179,7 +179,8 @@ mod tests {
 
     const SECRET: &[u8] = b"an example secret of 32 bytes ..";
 
-    fn signer() -> Arc<dyn MessageFinalizer> {
+    /// The key of the requests that [`serve_messages`] answers.
+    pub fn signer() -> Arc<dyn MessageFinalizer> {
         tsig::create_signer(&TsigKey {
             tsig_name: "example-key".to_string(),
             algorithm: "hmac-sha256".to_string(),
@@ -196,22 +197,31 @@ mod tests {
     }
 
     /// `count` messages that answer `request`, each with a TXT record of its
-    /// number, signed as one chain (RFC 8945, sections 4.3 and 5.3.1).
+    /// number.
     fn answers(request: &[u8], count: usize) -> Vec<Message> {
+        let name = Name::from_ascii("example.com.").unwrap();
+        let messages = (0..count).map(|number| {
+            let mut message = Message::new();
+            let data = RData::TXT(TXT::new(vec![number.to_string()]));
+            message.add_answer(Record::from_rdata(name.clone(), 3600, data));
+            message
+        });
+        signed(request, messages.collect())
+    }
+
+    /// The messages as the answer to `request`, signed as one chain (RFC 8945,
+    /// sections 4.3 and 5.3.1).
+    fn signed(request: &[u8], messages: Vec<Message>) -> Vec<Message> {
         let key = Name::from_ascii("example-key.").unwrap();
         let algorithm = TsigAlgorithm::HmacSha256;
         let signer = TSigner::new(SECRET.to_vec(), algorithm.clone(), key.clone(), 300).unwrap();
         let (mut mac, _, time) = signer.verify_message_byte(None, request, true).unwrap();
         let id = u16::from_be_bytes([request[0], request[1]]);
-        let name = Name::from_ascii("example.com.").unwrap();
-        (0..count)
-            .map(|number| {
-                let mut message = Message::new();
-                let data = RData::TXT(TXT::new(vec![number.to_string()]));
-                message
-                    .set_id(id)
-                    .set_message_type(MessageType::Response)
-                    .add_answer(Record::from_rdata(name.clone(), 3600, data));
+        messages
+            .into_iter()
+            .enumerate()
+            .map(|(number, mut message)| {
+                message.set_id(id).set_message_type(MessageType::Response);
                 let tsig = TSIG::new(algorithm.clone(), time, 300, vec![], id, 0, vec![]);
                 let mut variables = Vec::new();
                 if number == 0 {
@@ -230,12 +240,12 @@ mod tests {
             .collect()
     }
 
-    /// Sends a request to a server that sends the parts that `answer` makes of
-    /// it, one each time that `pause` has passed, and closes the connection.
-    async fn ask(
+    /// Starts a server that sends the parts that `answer` makes of one request,
+    /// one each time that `pause` has passed, and closes the connection.
+    async fn serve(
         answer: impl FnOnce(&[u8]) -> Vec<Vec<u8>> + Send + 'static,
         pause: Duration,
-    ) -> Responses {
+    ) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -249,7 +259,24 @@ mod tests {
                 }
             }
         });
-        let connection = Connection::open(address).await.unwrap();
+        address
+    }
+
+    /// Starts a server that signs the messages as its answer to one request.
+    pub async fn serve_messages(messages: Vec<Message>) -> SocketAddr {
+        let answer = |request: &[u8]| {
+            let messages = signed(request, messages);
+            messages.iter().map(|m| framed(m).unwrap()).collect()
+        };
+        serve(answer, Duration::ZERO).await
+    }
+
+    /// Sends a request to a server of [`serve`].
+    async fn ask(
+        answer: impl FnOnce(&[u8]) -> Vec<Vec<u8>> + Send + 'static,
+        pause: Duration,
+    ) -> Responses {
+        let connection = Connection::open(serve(answer, pause).await).await.unwrap();
         connection.send(request(), &*signer()).await.unwrap()
     }
 
