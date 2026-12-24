@@ -49,7 +49,9 @@ Each zone with changes has a line with its name and its key, then a line
 for each record to delete, with `-`, and to add, with `+`: its name in
 full, its TTL, its type and its data. A record that changes, in its data or
 in its TTL alone, is the old one deleted and the new one added. The last
-line counts the changes of all the zones, or says `No changes.`
+line counts the changes of all the zones, or says `No changes.` Where the
+changes of a zone go in several updates, a note after the count says so
+([Applying](#applying)).
 
 A dry run changes nothing, and exits with 0 when there is nothing to
 change and with 1 when there is, as it does on an error
@@ -83,10 +85,26 @@ files and of the zones in them: if one update fails, dnsforge stops there,
 and the zones before it keep their changes. An update carries no
 condition on what the zone held when dnsforge read it, so a change that
 something else makes to the same records in the meantime can be undone.
+
 Changes that are more than one update holds, about 2600 added A records,
-are refused before anything of that zone is sent, and are made in parts
-([Changes that don't fit in one
-update](troubleshooting.md#changes-that-dont-fit-in-one-update)).
+go in several, and dnsforge says so between the count and the question:
+
+```
+6000 changes (6000 additions)
+
+The changes of example.com don't fit in one update and go in 3, one after the other. If one of them fails, those before it stay applied.
+
+Apply changes? [y/N]
+```
+
+The server applies each of them whole or refuses it whole, but not all of
+them as one: between two of them, the zone has a part of the changes. If
+one fails, dnsforge stops there, and the error says which it was and that
+those before it are applied. Once its cause is gone, run `apply` again: it
+compares the zone again and makes the changes that are left. [Changes that
+don't fit in one
+update](troubleshooting.md#changes-that-dont-fit-in-one-update) says what
+goes in which update.
 
 ## Selecting zones
 
@@ -104,9 +122,9 @@ zones alone. A `--zone` that selects no zone is an error.
 
 ## The output
 
-The changes and their count go to the standard output. The question,
-`Done.`, `Aborted.`, the output of `check`, the log and the errors go to
-the standard error.
+The changes and their count go to the standard output. The note that the
+changes of a zone go in several updates, the question, `Done.`, `Aborted.`,
+the output of `check`, the log and the errors go to the standard error.
 
 `--color` colors the changes: deletions in red, additions in green, and the
 name of each zone in bold. `auto`, the default, colors them when the

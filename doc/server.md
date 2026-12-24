@@ -3,8 +3,10 @@
 dnsforge talks to one DNS server for each zone, the one that `server()`
 names in the zone's file. It reads the zone from that server with a zone
 transfer (AXFR), and sends the changes to it as one dynamic update
-(RFC 2136). Both go over TCP, to port 53 unless `server()` names another,
-and both are signed with the TSIG key that `zone()` names. So the server:
+(RFC 2136), or as several where [one doesn't hold
+them](troubleshooting.md#changes-that-dont-fit-in-one-update). All go over
+TCP, to port 53 unless `server()` names another, and all are signed with
+the TSIG key that `zone()` names. So the server:
 
 - holds the zone and takes dynamic updates to it, as the primary of the
   zone does;

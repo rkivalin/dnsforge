@@ -110,6 +110,12 @@ pub enum Change {
 }
 
 impl Change {
+    /// The record that is added or deleted.
+    pub fn record(&self) -> &Record {
+        let (Change::Add(record) | Change::Delete(record)) = self;
+        record
+    }
+
     pub fn is_add(&self) -> bool {
         matches!(self, Change::Add(_))
     }

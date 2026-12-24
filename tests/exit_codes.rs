@@ -7,14 +7,15 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::{env, fs, process, thread};
 
 use hickory_proto::dnssec::rdata::DNSSECRData;
 use hickory_proto::dnssec::rdata::tsig::{TSIG, TsigAlgorithm, make_tsig_record};
 use hickory_proto::dnssec::tsig::TSigner;
-use hickory_proto::op::{Message, MessageType, ResponseCode};
+use hickory_proto::op::{Message, MessageType, ResponseCode, UpdateMessage};
 use hickory_proto::rr::rdata::{A, SOA};
-use hickory_proto::rr::{Name, RData, Record, RecordType};
+use hickory_proto::rr::{DNSClass, Name, RData, Record, RecordType};
 use hickory_proto::serialize::binary::BinEncoder;
 
 const SECRET: &[u8] = b"an example secret of 32 bytes ..";
@@ -70,6 +71,16 @@ impl Sandbox {
     fn add_zone(&self, server: SocketAddr, address: &str) {
         let script = format!(
             r#"server("{server}"); zone("example.com", "example-key"); a("@", "{address}");"#
+        );
+        fs::write(self.root.join("example.com.rhai"), script).unwrap();
+    }
+
+    /// Writes `example.com.rhai`, whose zone on `server` has the address that
+    /// the server's has, and `count` hosts, `host1` and so on.
+    fn add_hosts(&self, server: SocketAddr, count: usize) {
+        let script = format!(
+            r#"server("{server}"); zone("example.com", "example-key"); a("@", "192.0.2.10");
+               for i in 1..={count} {{ a("host" + i, "192.0.2.11"); }}"#
         );
         fs::write(self.root.join("example.com.rhai"), script).unwrap();
     }
@@ -145,24 +156,54 @@ impl Drop for Sandbox {
 /// end. It accepts any update and changes nothing, and its zone
 /// `example.com` has the address 192.0.2.10.
 fn start_server() -> SocketAddr {
-    start_server_that_answers_updates(ResponseCode::NoError)
+    start_server_that_answers(&[]).address
 }
 
-/// The same server, which answers each update with `code`.
-fn start_server_that_answers_updates(code: ResponseCode) -> SocketAddr {
+struct Server {
+    address: SocketAddr,
+    /// The updates that the server got, whatever it answered, in their order.
+    updates: Arc<Mutex<Vec<Message>>>,
+}
+
+impl Server {
+    /// The names of the additions in each update that the server got.
+    #[track_caller]
+    fn additions(&self) -> Vec<Vec<String>> {
+        let name = |record: &Record| {
+            assert_eq!(record.dns_class(), DNSClass::IN);
+            record.name().to_ascii()
+        };
+        let updates = self.updates.lock().unwrap();
+        let additions = updates
+            .iter()
+            .map(|update| update.updates().iter().map(name).collect());
+        additions.collect()
+    }
+}
+
+/// The same server, which answers the first updates with `codes`, one each,
+/// and accepts those that follow.
+fn start_server_that_answers(codes: &'static [ResponseCode]) -> Server {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let address = listener.local_addr().unwrap();
+    let updates = Arc::new(Mutex::new(Vec::new()));
+    let got = Arc::clone(&updates);
     thread::spawn(move || {
         for stream in listener.incoming() {
-            answer(stream.unwrap(), code).unwrap();
+            answer(stream.unwrap(), codes, &got).unwrap();
         }
     });
-    address
+    Server { address, updates }
 }
 
 /// Answers one request, a transfer with the zone `example.com` alone and an
-/// update with `update`, and refuses one that `example-key` didn't sign.
-fn answer(mut stream: TcpStream, update: ResponseCode) -> io::Result<()> {
+/// update, which it adds to `updates`, with the code of its place there, and
+/// refuses one that `example-key` didn't sign.
+fn answer(
+    mut stream: TcpStream,
+    codes: &[ResponseCode],
+    updates: &Mutex<Vec<Message>>,
+) -> io::Result<()> {
     let mut length = [0; 2];
     stream.read_exact(&mut length)?;
     let mut bytes = vec![0; u16::from_be_bytes(length).into()];
@@ -195,7 +236,10 @@ fn answer(mut stream: TcpStream, update: ResponseCode) -> io::Result<()> {
             response.add_answer(Record::from_rdata(zone.clone(), 3600, data));
         }
     } else {
-        response.set_response_code(update);
+        let mut updates = updates.lock().unwrap();
+        let code = codes.get(updates.len());
+        response.set_response_code(code.copied().unwrap_or(ResponseCode::NoError));
+        updates.push(request.clone());
     }
 
     // RFC 8945, section 4.3: the MAC of the request with its length, the
@@ -581,8 +625,8 @@ fn apply_of_a_zone_that_the_server_does_not_serve_exits_with_1_and_the_response_
 fn apply_whose_update_the_server_refuses_exits_with_1_and_names_both_causes() {
     let sandbox = Sandbox::new("apply-refused");
     sandbox.add_key();
-    let server = start_server_that_answers_updates(ResponseCode::Refused);
-    sandbox.add_zone(server, "192.0.2.11");
+    let server = start_server_that_answers(&[ResponseCode::Refused]);
+    sandbox.add_zone(server.address, "192.0.2.11");
     let output = sandbox.run(1, &["apply", "--no-confirm", "example.com.rhai"], "");
     assert_eq!(
         output.stderr,
@@ -591,44 +635,144 @@ fn apply_whose_update_the_server_refuses_exits_with_1_and_names_both_causes() {
     );
 }
 
+/// What dnsforge prints before it asks, or applies, when the changes of
+/// `example.com` go in `updates` updates.
+fn split_note(updates: usize) -> String {
+    format!(
+        "\nThe changes of example.com don't fit in one update and go in {updates}, one after the \
+         other. If one of them fails, those before it stay applied.\n"
+    )
+}
+
 #[test]
-fn apply_of_more_than_one_update_holds_exits_with_1_and_applies_nothing() {
-    let sandbox = Sandbox::new("apply-too-long");
+fn apply_of_more_than_one_update_holds_says_how_many_it_sends_and_exits_with_0() {
+    let sandbox = Sandbox::new("apply-split");
     sandbox.add_key();
-    let server = start_server();
-    for (records, code, message) in [
-        (1500, 0, "Done.\n"),
+    for (args, input, question) in [
+        (&["apply", "--no-confirm", "example.com.rhai"][..], "", ""),
         (
-            5000,
-            1,
-            "Error: DNS error: the changes of example.com don't fit in one update, which has at \
-             most 65535 bytes; none was applied, so apply them in parts\n",
+            &["apply", "example.com.rhai"],
+            "y\n",
+            "\nApply changes? [y/N] ",
         ),
     ] {
-        let script = format!(
-            r#"server("{server}"); zone("example.com", "example-key");
-               for i in 1..={records} {{ a("host" + i, "192.0.2.11"); }}"#
+        let server = start_server_that_answers(&[]);
+        sandbox.add_hosts(server.address, 5000);
+        let output = sandbox.run(0, args, input);
+        assert!(
+            output.stdout.ends_with("\n5000 changes (5000 additions)\n"),
+            "{args:?}"
         );
-        fs::write(sandbox.root.join("example.com.rhai"), script).unwrap();
-        let output = sandbox.run(code, &["apply", "--no-confirm", "example.com.rhai"], "");
-        assert_eq!(output.stderr, message, "{records} records");
+        let updates = server.additions();
+        assert!(updates.len() > 1, "{} updates", updates.len());
+        assert_eq!(
+            output.stderr,
+            format!("{}{question}Done.\n", split_note(updates.len())),
+            "{args:?}"
+        );
+
+        let mut added = updates.concat();
+        let mut hosts: Vec<_> = (1..=5000)
+            .map(|i| format!("host{i}.example.com."))
+            .collect();
+        added.sort();
+        hosts.sort();
+        assert!(added == hosts, "{args:?}: not every host was added once");
     }
 }
 
 #[test]
-fn apply_of_a_string_that_is_too_long_exits_with_1_and_names_its_length() {
-    let sandbox = Sandbox::new("apply-long-string");
+fn dry_run_of_more_than_one_update_holds_says_how_many_and_sends_none() {
+    let sandbox = Sandbox::new("dry-run-split");
     sandbox.add_key();
+    let server = start_server_that_answers(&[]);
+    sandbox.add_hosts(server.address, 5000);
+    let output = sandbox.run(1, &["apply", "--dry-run", "example.com.rhai"], "");
+    assert!(output.stdout.ends_with("\n5000 changes (5000 additions)\n"));
+    assert_eq!(output.stderr, split_note(2));
+    assert_eq!(server.additions().len(), 0);
+}
+
+#[test]
+fn apply_that_fails_at_one_of_several_updates_says_which_and_what_is_applied() {
+    const NO_ERROR: ResponseCode = ResponseCode::NoError;
+    const REFUSED: ResponseCode = ResponseCode::Refused;
+    let sandbox = Sandbox::new("apply-split-refused");
+    sandbox.add_key();
+    for (codes, applied) in [
+        (&[REFUSED][..], "none of them is applied"),
+        (&[NO_ERROR, REFUSED], "the one before it is applied"),
+        (
+            &[NO_ERROR, NO_ERROR, REFUSED],
+            "the 2 before it are applied",
+        ),
+    ] {
+        let server = start_server_that_answers(codes);
+        sandbox.add_hosts(server.address, 7000);
+        let output = sandbox.run(1, &["apply", "--no-confirm", "example.com.rhai"], "");
+        let failed = codes.len();
+        assert_eq!(
+            output.stderr,
+            format!(
+                "{}Error: DNS error: update {failed} of 3 for example.com failed, and {applied}: \
+                 update REFUSED by server: it doesn't let this key make these changes, or doesn't \
+                 take the zone that they would leave; its log says why\n",
+                split_note(3)
+            )
+        );
+        assert_eq!(server.additions().len(), failed, "updates sent");
+    }
+}
+
+/// Runs `example.com.rhai` with and without `--dry-run`, and checks that both
+/// exit with 1 and `message`, show no changes and send nothing to the server.
+#[track_caller]
+fn fails_before_the_changes(sandbox: &Sandbox, server: &Server, message: &str) {
+    for option in ["--no-confirm", "--dry-run"] {
+        let output = sandbox.run(1, &["apply", option, "example.com.rhai"], "");
+        assert_eq!(output.stdout, "", "{option}");
+        assert_eq!(output.stderr, message, "{option}");
+        assert_eq!(server.additions().len(), 0, "{option}: updates sent");
+    }
+}
+
+#[test]
+fn changes_of_one_name_that_do_not_fit_exit_with_1_and_name_it() {
+    let sandbox = Sandbox::new("name-too-long");
+    sandbox.add_key();
+    let server = start_server_that_answers(&[]);
     let script = format!(
-        r#"server("{}"); zone("example.com", "example-key"); txt("@", "{}");"#,
-        start_server(),
+        r#"server("{}"); zone("example.com", "example-key"); a("@", "192.0.2.10");
+           for i in 0..5000 {{ a("www", "192.0." + i / 256 + "." + i % 256); }}"#,
+        server.address
+    );
+    fs::write(sandbox.root.join("example.com.rhai"), script).unwrap();
+    fails_before_the_changes(
+        &sandbox,
+        &server,
+        "Error: DNS error: the changes of www.example.com. in example.com don't fit in one \
+         update, which has at most 65535 bytes, and the changes of one name are never split; none \
+         was applied, so apply them in parts\n",
+    );
+}
+
+#[test]
+fn a_string_that_is_too_long_exits_with_1_and_its_length_and_leaves_every_zone() {
+    let sandbox = Sandbox::new("long-string");
+    sandbox.add_key();
+    let server = start_server_that_answers(&[]);
+    let script = format!(
+        r#"server("{}");
+           zone("example.com", "example-key", "internal"); a("www", "192.0.2.10");
+           zone("example.com", "example-key", "external"); txt("@", "{}");"#,
+        server.address,
         "x".repeat(256)
     );
     fs::write(sandbox.root.join("example.com.rhai"), script).unwrap();
-    let output = sandbox.run(1, &["apply", "--no-confirm", "example.com.rhai"], "");
-    assert_eq!(
-        output.stderr,
-        "Error: DNS error: DNS update failed: proto error: char data length exceeds 255: 256\n"
+    fails_before_the_changes(
+        &sandbox,
+        &server,
+        "Error: DNS error: DNS update failed: proto error: char data length exceeds 255: 256\n",
     );
 }
 

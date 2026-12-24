@@ -89,17 +89,31 @@ with `script error in` and the name of the file.
 | `DNS error: AXFR query for … failed: the server's answer can't be read: …` | The zone has a record whose data dnsforge can't read, and it reads nothing of such a zone. Known ones are a CAA record with a tag of more than 15 characters, a NAPTR record with a flag that is neither a letter nor a digit, a CSYNC or a KEY record with a flag that no standard defines, and an SVCB or HTTPS record with an `alpn` that isn't UTF-8. The message doesn't name the record: list the zone with `dig` ([BIND 9](server.md#bind-9)), and change or delete the record on the server. |
 | `DNS error: AXFR for … ended before the closing SOA record (incomplete transfer)` | The transfer stopped part of the way. dnsforge compares nothing with a part of a zone: run it again. |
 
+## Preparing the updates
+
+These come from a dry run and `apply` alike, once dnsforge has compared a
+zone and before it shows any changes. It has sent no update then, neither
+of this zone nor of another.
+
+| The message says | What it means and what to do |
+| ---------------- | ---------------------------- |
+| `DNS error: DNS update failed: proto error: char data length exceeds 255: …` | A string of a TXT record has more than 255 bytes: split it into several strings ([Text](zones.md#text)). |
+| `DNS error: the changes of … in … don't fit in one update, which has at most 65535 bytes, and the changes of one name are never split; none was applied, so apply them in parts` | The changes of one name are more than a DNS message holds. Make them in parts ([Changes of one name that don't fit](#changes-of-one-name-that-dont-fit)). |
+| `DNS error: the changes of … and … more names in … don't fit in one update, which has at most 65535 bytes, and these names are never split, as their MX or NS records name each other; none was applied, so apply them in parts` | The same for the changes of several names that have to go in one update ([Changes that don't fit in one update](#changes-that-dont-fit-in-one-update)). Apply the addresses of the new hosts first, then their MX and NS records. |
+
 ## Applying the changes
 
-The errors of `apply`, after the question. Each zone's changes are one
-update: a zone whose update fails has none of its changes, and the zones
-before it have all of theirs ([Applying](running.md#applying)).
+The errors of `apply`, after the question. The server applies an update
+whole or not at all. The changes of a zone are one update, so a zone whose
+update fails has none of them, or several where [one doesn't hold
+them](#changes-that-dont-fit-in-one-update), and then it has those of the
+updates before the one that failed. The zones before it have all of their
+changes ([Applying](running.md#applying)).
 
 | The message says | What it means and what to do |
 | ---------------- | ---------------------------- |
 | `DNS error: update REFUSED by server: it doesn't let this key make these changes, or doesn't take the zone that they would leave; its log says why` | The server refused the update, all of it, and the zone is as it was. The answer has no reason, and the server's log does ([An update that BIND refuses](#an-update-that-bind-refuses)). The key itself is right: the server took its signature. |
-| `DNS error: DNS update failed: proto error: char data length exceeds 255: …` | A string of a TXT record has more than 255 bytes: split it into several strings ([Text](zones.md#text)). dnsforge sent nothing. |
-| `DNS error: the changes of … don't fit in one update, which has at most 65535 bytes; none was applied, so apply them in parts` | The changes of the zone that the message names are more than a DNS message holds. dnsforge sent nothing of them, and the zone is as it was ([Changes that don't fit in one update](#changes-that-dont-fit-in-one-update)). |
+| `DNS error: update … of … for … failed, and …: …` | The changes of the zone go in several updates, and the one of that number failed. Those before it are applied and stay, and none after it was sent. The rest of the message says why, in the words that the other rows have for a zone with one update. Correct the cause and run `apply` again: it compares the zone again and goes on from there. Where no answer came, as after `DNS update: no response` or `DNS update failed: stream closed`, the server may have applied the one that failed too: a dry run shows what is left. |
 | `DNS error: server is not authoritative for this zone (NOTAUTH)` | The server doesn't serve the zone, or not to this key. |
 | `DNS error: update name is not within the zone (NOTZONE)` | A record's name ends with a dot and is outside the zone. Names relative to the zone can't be outside it ([Names](zones.md#names)). |
 | `DNS error: server responded with …` | The server answered the update with another error, which it names. Its log says more. BIND answers `Server Failure` when it can't write the zone's journal, and logs `journal open failed`, and when the zone would have more records than its `max-records`, and logs `records in zone (…) exceeds max-records (…)`. |
@@ -107,8 +121,11 @@ before it have all of theirs ([Applying](running.md#applying)).
 
 ### Changes that don't fit in one update
 
-An update is one DNS message, of at most 65535 bytes. The most changes of
-one kind that it holds, with short names such as `host1.example.com`:
+An update is one DNS message, of at most 65535 bytes. dnsforge splits the
+changes of a zone that are more than that into as many updates as they
+need, sends them one after the other, and says how many they are before it
+asks, and in a dry run. The most changes of one kind that one update holds,
+with short names such as `host1.example.com`:
 
 | Changes | At most, about |
 | ------- | -------------- |
@@ -122,12 +139,57 @@ Long names and long data lower these numbers: about 900 A records fit when
 their names have 55 characters before the zone, in labels that differ from
 name to name. A parent that all of them share takes its room only once.
 
-Make the change in parts, each with its own `apply`: change, add or take out
-only some of the records in the zone file, apply, and go on with the next
-ones. Leave the others in the file as the server has them. **A record that
-the file leaves out is deleted from the server**, so never split the change
-by taking records out that are to stay. A dry run before each part shows
-what it deletes.
+What goes in which update:
+
+- The changes of one name stay together, so a record that gets new data or
+  another TTL, or a CNAME record that takes the place of other records, is
+  replaced in one step.
+- A changed SOA record is in the first. Each update raises the serial of the
+  zone, and a server ignores an SOA record whose serial isn't greater than
+  the zone's.
+- After it come the names that only gain records, then those that gain some
+  and lose others, and last those that only lose records: a new host is
+  there before the records that change to point to it, and an old one goes
+  after them.
+- What gives a host in the zone its address is there no later than a new MX
+  record, or a new NS record of the zone itself, that names the host, and
+  goes no earlier than an NS record of the zone that is deleted. BIND checks
+  this after each update ([An update that BIND
+  refuses](#an-update-that-bind-refuses)). It takes a host that has an A or
+  AAAA record, one that has no record and that a wildcard with such a record
+  covers, and one at or below a name that is delegated with `ns(name,
+  target)`, whether it has an address or not. For an MX record, it also
+  takes a host that has no record while a name below it has one. So a new
+  wildcard, a new delegation or the first name below the host comes before
+  the MX record too, and so does the deletion of a name that kept the
+  wildcard from covering the host. Where a new MX record gives another TTL to
+  those that a keep rule keeps, BIND checks their hosts again, and the same
+  goes for these.
+- Names that need each other for this share an update, such as two new mail
+  servers whose MX records name each other. They go where the first of them
+  would, once what they need is there, and the names that need them follow.
+
+The updates aren't applied as one:
+
+- Between two of them, the zone is a mix of the old and the new for a
+  moment.
+- Each raises the serial, and the server notifies the zone's secondaries of
+  it, which can transfer the zone in between.
+- One can fail after others are applied, as when the server refuses it or
+  the connection breaks. dnsforge stops there and says which one it was, and
+  those before it stay. Run `apply` again to go on, or put the zone file
+  back as it was and run it to undo them.
+
+### Changes of one name that don't fit
+
+Where the changes of one name are more than one update holds, or those of
+names that have to share one, dnsforge sends nothing. Make that change in
+parts, each with its own `apply`: change, add or take out only some of the
+records of the name in the zone file, apply, and go on with the next ones.
+Leave the others in the file as the server has them. **A record that the
+file leaves out is deleted from the server**, so never split the change by
+taking records out that are to stay. A dry run before each part shows what
+it deletes.
 
 ### An update that BIND refuses
 

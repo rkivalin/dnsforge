@@ -3,7 +3,7 @@
 dnsforge manages DNS zones that are written as scripts. Each zone is a
 [Rhai](https://rhai.rs/) script that lists the records the zone should
 have. dnsforge reads the zone from its DNS server with a zone transfer,
-shows what differs, and applies the difference as one dynamic update
+shows what differs, and applies the difference as a dynamic update
 (RFC 2136), signed with a TSIG key that it keeps in a keystore of its own.
 It runs on Linux and macOS, as a command: there is no daemon, and no state
 but the zone on the server.

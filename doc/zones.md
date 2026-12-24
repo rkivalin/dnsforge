@@ -236,9 +236,10 @@ txt("selector._domainkey", "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMI
 
 A TXT record is one to four strings. A string of a TXT record holds at
 most 255 bytes, so a longer value, such as a DKIM key, is split into
-several strings, which the reader of the record joins. dnsforge doesn't
-check the length until it applies the zone, when the whole update of the
-zone fails ([Troubleshooting](troubleshooting.md#applying-the-changes)).
+several strings, which the reader of the record joins. `check` doesn't
+find a string that is too long: a dry run and `apply` do, and stop before
+they show any changes
+([Troubleshooting](troubleshooting.md#preparing-the-updates)).
 
 ### Services
 

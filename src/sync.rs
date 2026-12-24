@@ -17,6 +17,8 @@ use crate::keystore;
 struct ZoneSyncResult {
     zone: ZoneDefinition,
     changes: Vec<Change>,
+    /// The changes as the updates that make them, one after the other
+    updates: Vec<Vec<Change>>,
 }
 
 /// Run the full sync pipeline: evaluate scripts, AXFR, diff, display, optionally apply.
@@ -61,7 +63,7 @@ pub async fn run(
         }
     }
 
-    // 3. For each zone: AXFR, diff, collect results
+    // 3. For each zone: AXFR, diff, plan the updates, collect results
     let mut results = Vec::new();
     for zone in all_zones {
         let server_addr = resolve_server(&zone.server)?;
@@ -78,8 +80,13 @@ pub async fn run(
         );
 
         let changes = diff::compute_changes(&zone.records, &current_records, &zone.keeps);
+        let updates = update::plan_updates(&zone, &current_records, &changes, signer)?;
 
-        results.push(ZoneSyncResult { zone, changes });
+        results.push(ZoneSyncResult {
+            zone,
+            changes,
+            updates,
+        });
     }
 
     // 4. Display changes
@@ -101,6 +108,12 @@ pub async fn run(
     }
 
     display::print_summary(total_additions, total_deletions, use_color)?;
+
+    display::print_split_zones(
+        results
+            .iter()
+            .map(|result| (&result.zone, result.updates.len())),
+    )?;
 
     let has_changes = total_additions > 0 || total_deletions > 0;
 
@@ -134,12 +147,7 @@ pub async fn run(
         let server_addr = resolve_server(&result.zone.server)?;
         let signer = &*signers[&result.zone.key_name];
 
-        tracing::info!(
-            "applying {} changes to {}",
-            result.changes.len(),
-            result.zone.label()
-        );
-        update::apply_changes(server_addr, &result.zone, &result.changes, signer).await?;
+        update::apply_updates(server_addr, &result.zone, &result.updates, signer).await?;
     }
 
     eprintln!("Done.");

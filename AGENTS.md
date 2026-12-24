@@ -6,12 +6,13 @@ dnsforge manages DNS zones that are written as scripts. A zone file is a
 Rhai script that names the zone's DNS server and TSIG key and lists every
 record that the zone should have. dnsforge reads the zone from the server
 with a zone transfer (AXFR), shows what differs, and applies the
-difference as one dynamic update (RFC 2136) for each zone, the transfer
-and the update both signed with the TSIG key. Whoever keeps the zones runs
-it, on Linux or macOS, from a shell, from cron or from CI: it is a command
-that runs and exits, with no daemon, no configuration file and no state
-but the zone on the server. The one file that it keeps is the keystore of
-its TSIG keys, one for each user.
+difference as one dynamic update (RFC 2136) for each zone, or as several
+where one doesn't hold it, the transfer and the updates all signed with
+the TSIG key. Whoever keeps the zones runs it, on Linux or macOS, from a
+shell, from cron or from CI: it is a command that runs and exits, with no
+daemon, no configuration file and no state but the zone on the server. The
+one file that it keeps is the keystore of its TSIG keys, one for each
+user.
 
 It is a single Rust binary (tokio, hickory-dns, rhai, clap, argon2 and
 aes-gcm). There is no design document: `doc/` is the documentation for
@@ -33,10 +34,11 @@ and changes with it, as [The reference](#the-reference) says.
 - `sync.rs` is `apply` and `check`. `apply` runs the zone files, keeps the
   zones that `--zone` selects, loads each TSIG key once, trying the
   passwords already given in the run first, reads each zone with
-  `dns/axfr.rs`, compares it with `diff.rs`, prints the changes with
-  `display.rs`, asks, and sends the update of each zone with
-  `dns/update.rs`, one zone after the other. `check` runs the files and
-  connects to nothing.
+  `dns/axfr.rs`, compares it with `diff.rs`, plans its updates with
+  `dns/update.rs`, prints the changes with `display.rs`, and which zones
+  need more than one update, asks, and sends the updates, one zone after
+  the other. An error up to the plan of the last zone shows nothing and
+  sends nothing. `check` runs the files and connects to nothing.
 - `script/mod.rs` runs a zone file in a Rhai engine with the limits that
   `doc/zones.md` gives, such as 200 000 operations, and without Rhai's
   optimizer, which drops an `import` in a block. `script/imports.rs`
@@ -75,15 +77,26 @@ and changes with it, as [The reference](#the-reference) says.
   arrive faster than it hands them on. It has 30 seconds to connect, and 30
   from the request to the end of the answer. It sends nothing of a request
   that doesn't fit in one message with its signature, where hickory leaves
-  out what doesn't fit, the signature too. An answer that hickory can't
+  out what doesn't fit, the signature too. `encode` makes this check without
+  a connection, for the plan of the updates. An answer that hickory can't
   read is an error at once, with hickory's reason, and one with the ID of
   another request is skipped.
 - `dns/axfr.rs` reads a zone, across as many messages as the server sends,
-  up to the closing SOA record. `dns/update.rs` sends the changes of a zone
-  as one update, with no prerequisite on what the zone holds, and turns the
-  server's answer into an error. The update has the changes in the order
-  that `diff.rs` gives them and `display.rs` prints, deletions first, but
-  for the name servers that leave the zone itself, which it deletes last.
+  up to the closing SOA record. `dns/update.rs` plans the updates of a
+  zone, sends them one after the other, each with no prerequisite on what
+  the zone holds, and turns the server's answer into an error. One update
+  has the changes in the order that `diff.rs` gives them and `display.rs`
+  prints, deletions first, but for the name servers that leave the zone
+  itself, which it deletes last. Changes that don't fit in one are split
+  between names: the SOA record first, then the names that gain records,
+  those that change, and those that lose them, but for the order that
+  BIND's checks of the zone after each update need, of the hosts of MX
+  records and of the zone's name servers. `Hosts` finds what makes BIND take
+  such a host before and after the changes, at its own name, by a wildcard,
+  by a delegation or by the names below it, from the records that the server
+  has and what the changes make of them, so with those that a keep rule
+  keeps. Names that need each other go in one update. "Changes that don't
+  fit in one update" in `doc/troubleshooting.md` describes the split.
   `dns/tsig.rs` signs every message with the zone's key, the transfer too,
   as a server whose views are chosen by the key needs: HMAC-SHA256, -SHA384
   or -SHA512, with 300 seconds of fudge.
@@ -168,8 +181,12 @@ cargo test --locked
   every length near the limit, sent whole or not at all
   (`dns/connection.rs`), the text of names (`dns/name.rs`), the name of the
   key in a signature (`dns/tsig.rs`), the order of the changes in an update,
-  the bytes of its names and the message for each answer to one, or for none
-  (`dns/update.rs`), the names in the data and the TXT data of records
+  the bytes of its names, the message for each answer to one, or for none,
+  and the split of the changes that one doesn't hold: its order, that each
+  update is full and no name is in two, the changes that can't be split, and
+  that a model of a server, with BIND's checks, takes each update of a
+  split, of random changes with keep rules too, which are the same in every
+  run (`dns/update.rs`), the names in the data and the TXT data of records
   (`dns/record.rs`), the names of the zones, records and keep rules that the
   functions of a script add, the range of each number that they take, the
   timers of `soa()`, the types that `keep()` takes and those that it
@@ -185,16 +202,18 @@ cargo test --locked
   "Exit codes" in `doc/running.md`, with what goes to the standard output
   and the standard error: `check`, `apply` with and without `--dry-run`,
   `key list`, `key add --no-password`, `key remove`, `--help`, `--version`
-  and wrong command lines, and the updates that it doesn't send: one that is
-  too long, and one with a string of more than 255 bytes. Each run has no
+  and wrong command lines, changes that go in several updates, one of which
+  fails or none, and changes that no update can have: those of one name that
+  are too long, and a string of more than 255 bytes. Each run has no
   terminal, so that a question for a password fails rather than waits, and an
   empty environment but for `HOME` and `XDG_DATA_HOME` in a temporary
   directory, which holds its keystore, so the user's own is never read. The
   server of these tests is a thread that listens on `127.0.0.1` and answers
   signed requests: a transfer with a zone of one address, or with an error for
-  another zone, an update by accepting it, or by refusing it in one test,
-  without a look at its changes, and a request that another key signed by
-  refusing it.
+  another zone, an update by keeping it for the test to look at and
+  accepting it, or with the code that the test gives for the update of that
+  number, and a request that another key signed by refusing it. No update
+  changes its zone.
 - No test runs dnsforge against a real server, checks what a server makes
   of an update, asks for a password, or checks what else a function of a
   script adds: a change to those is tried against the DNS server of

@@ -70,7 +70,7 @@ pub fn compute_changes(desired: &[Record], current: &[Record], keeps: &[KeepRule
 
 /// The records of each name, whatever its case, as the hash of a `Name` leaves
 /// it out like the comparison of two.
-fn by_name(records: &[Record]) -> HashMap<&Name, Vec<&Record>> {
+pub fn by_name(records: &[Record]) -> HashMap<&Name, Vec<&Record>> {
     let mut names: HashMap<_, Vec<_>> = HashMap::new();
     for record in records {
         names.entry(&record.name).or_default().push(record);
@@ -110,7 +110,7 @@ fn soa_fields_differ(desired: &Record, current: &Record) -> bool {
 }
 
 /// Check if a record matches any keep rule.
-fn is_kept(record: &Record, keeps: &[KeepRule]) -> bool {
+pub fn is_kept(record: &Record, keeps: &[KeepRule]) -> bool {
     keeps
         .iter()
         .any(|k| record.name == k.name && (k.rtype.is_any() || record.rtype == k.rtype))

@@ -35,9 +35,7 @@ pub fn print_zone_changes(
     let rows: Vec<Row> = changes
         .iter()
         .map(|change| {
-            let rec = match change {
-                Change::Add(r) | Change::Delete(r) => r,
-            };
+            let rec = change.record();
             Row {
                 sign: if change.is_add() { '+' } else { '-' },
                 name: name::show(&rec.name),
@@ -141,6 +139,27 @@ pub fn print_summary(
     }
     writeln!(stdout, ")")?;
 
+    Ok(())
+}
+
+/// Says on the standard error which of the zones, each with the number of its
+/// updates, need more than one, and prints nothing if none does.
+pub fn print_split_zones<'a>(
+    zones: impl Iterator<Item = (&'a ZoneDefinition, usize)>,
+) -> io::Result<()> {
+    let mut stderr = io::stderr().lock();
+    let mut split = zones.filter(|(_, updates)| *updates > 1).peekable();
+    if split.peek().is_some() {
+        writeln!(stderr)?;
+    }
+    for (zone, updates) in split {
+        writeln!(
+            stderr,
+            "The changes of {} don't fit in one update and go in {updates}, one after the other. \
+             If one of them fails, those before it stay applied.",
+            zone.label()
+        )?;
+    }
     Ok(())
 }
 
