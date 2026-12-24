@@ -28,6 +28,26 @@ dnsforge keeps nothing but the keystore, whose format hasn't changed since
 the first release, and the zone files are the user's own. Then read what
 this page lists for the versions since the one that ran.
 
+## After 1.68
+
+- **The first `apply` can delete records that 1.68 left on the server.**
+  1.68, 0.4.0 and 0.3.0 could lose messages of a zone transfer without a
+  word, where the transfer had more than 32 of them and they arrived faster
+  than dnsforge read them. A record in a lost message that the zone file
+  doesn't have was not deleted in that run. A transfer is now read whole,
+  so the next `apply` deletes such a record, `--no-confirm` without asking.
+  `dig` says at the end of a transfer how many messages it had, as in `XFR
+  size: 24004 records (messages 44, bytes 619452)` ([BIND
+  9](server.md#bind-9)): BIND sends about 500 short records in a message.
+  Where `apply --no-confirm` runs unattended on a zone whose transfer has
+  more than 32, stop it before the upgrade. Before the first `apply` to any
+  such zone, run `dnsforge apply --dry-run` with the new version, as a dry
+  run of the old one can miss the same records, and for each record that it
+  deletes and that should stay, write the record into the zone file, or a
+  `keep()` for it ([Records that something else
+  manages](zones.md#records-that-something-else-manages)). `dnsforge check`
+  doesn't show these records, as it reads no zone from a server.
+
 ## From 0.x to 1.x
 
 0.4.0 was the last release numbered `0.x`, and the next is the first
