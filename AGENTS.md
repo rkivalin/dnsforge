@@ -75,7 +75,9 @@ and changes with it, as [The reference](#the-reference) says.
   arrive faster than it hands them on. It has 30 seconds to connect, and 30
   from the request to the end of the answer. It sends nothing of a request
   that doesn't fit in one message with its signature, where hickory leaves
-  out what doesn't fit, the signature too.
+  out what doesn't fit, the signature too. An answer that hickory can't
+  read is an error at once, with hickory's reason, and one with the ID of
+  another request is skipped.
 - `dns/axfr.rs` reads a zone, across as many messages as the server sends,
   up to the closing SOA record. `dns/update.rs` sends the changes of a zone
   as one update, with no prerequisite on what the zone holds, and turns the
@@ -159,15 +161,16 @@ cargo test --locked
   no terminal, but they need the whole checkout: the tests of the reference
   read `doc/` and `examples/`. They cover the comparison of records
   (`diff.rs`), the bytes of the question for a zone and the collection of a
-  transfer from its messages (`dns/axfr.rs`, without a server), the answers of
-  a server on the loopback interface: many messages at once, to another
-  request, slow, cut off, wrongly signed, or unsigned from the first message or
-  after it, and requests of every length near the limit, sent whole or not at
-  all (`dns/connection.rs`), the text of names (`dns/name.rs`), the name of the
-  key in a signature (`dns/tsig.rs`), the order of the changes in an update,
-  the bytes of its names and the message for each answer to one, or for none
-  (`dns/update.rs`), the names in the data and the TXT data of records
-  (`dns/record.rs`), the names of the zones, records and keep rules that the
+  transfer from its messages (`dns/axfr.rs`, without a server), the answers
+  of a server on the loopback interface: many messages at once, to another
+  request, slow, cut off, unreadable, wrongly signed, or unsigned from the
+  first message or after it, and requests of every length near the limit,
+  sent whole or not at all (`dns/connection.rs`), the text of names
+  (`dns/name.rs`), the name of the key in a signature (`dns/tsig.rs`), the
+  order of the changes in an update, the bytes of its names and the message
+  for each answer to one, or for none (`dns/update.rs`), the names in the
+  data and the TXT data of records (`dns/record.rs`), the names of the
+  zones, records and keep rules that the
   functions of a script add, the range of each number that they take, the
   timers of `soa()`, the types that `keep()` takes and those that it
   refuses, and a `ttl()` before the first `zone()` (`script/builtins.rs`),

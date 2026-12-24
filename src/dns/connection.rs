@@ -20,6 +20,10 @@ pub enum ConnectionError {
     #[error("the request doesn't fit in one message")]
     TooLong,
 
+    /// A message that answers the request isn't one that dnsforge can read.
+    #[error("the server's answer can't be read: {0}")]
+    Unreadable(ProtoError),
+
     #[error(transparent)]
     Proto(#[from] ProtoError),
 }
@@ -112,7 +116,8 @@ impl Responses {
     /// The next message of the answer, whose signature is right, or `None` once
     /// 30 seconds have passed since the request.
     ///
-    /// It skips a message that answers another request, or that is none.
+    /// It skips a message that answers another request. One that answers this
+    /// request and can't be read is an error.
     pub async fn next(&mut self) -> Result<Option<DnsResponse>, ConnectionError> {
         match timeout_at(self.deadline, self.receive()).await {
             Ok(response) => response.map(Some),
@@ -123,13 +128,12 @@ impl Responses {
     async fn receive(&mut self) -> Result<DnsResponse, ConnectionError> {
         loop {
             let bytes = self.read().await?;
-            match Message::from_vec(&bytes) {
-                Ok(message) if message.id() == self.id => {
-                    return Ok((self.verifier)(&bytes)?);
-                }
-                Ok(message) => tracing::debug!("skipping an answer to request {}", message.id()),
-                Err(e) => tracing::debug!("skipping an answer that can't be read: {e}"),
+            if !bytes.starts_with(&self.id.to_be_bytes()) {
+                tracing::debug!("skipping an answer to another request");
+                continue;
             }
+            Message::from_vec(&bytes).map_err(ConnectionError::Unreadable)?;
+            return Ok((self.verifier)(&bytes)?);
         }
     }
 
@@ -355,6 +359,28 @@ mod tests {
         };
         let (numbers, end) = read(ask(answer, Duration::ZERO).await).await;
         assert_eq!((&numbers[..], &end[..]), (&[0][..], "stream closed"));
+    }
+
+    #[tokio::test]
+    async fn refuses_an_answer_that_it_cannot_read() {
+        let answer = |request: &[u8]| {
+            let answer = answers(request, 1).remove(0);
+            let bytes = framed(&answer).unwrap();
+            let id = &request[..2];
+            vec![
+                // Neither of these has the ID of the request.
+                b"\0\0\0\x01\0".to_vec(),
+                [&b"\0\x05"[..], &[!id[0], id[1]], b"abc"].concat(),
+                bytes,
+                [&b"\0\x05"[..], id, b"abc"].concat(),
+            ]
+        };
+        let (numbers, end) = read(ask(answer, Duration::ZERO).await).await;
+        assert_eq!(numbers, [0]);
+        assert_eq!(
+            end,
+            "the server's answer can't be read: unexpected end of input reached"
+        );
     }
 
     #[tokio::test]
