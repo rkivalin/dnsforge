@@ -51,9 +51,8 @@ full, its TTL, its type and its data. A record that changes, in its data or
 in its TTL alone, is the old one deleted and the new one added. The last
 line counts the changes of all the zones, or says `No changes.`
 
-A dry run changes nothing, and exits with 0 when there is nothing to
-change and with 1 when there is, as it does on an error
-([Exit codes](#exit-codes)).
+A dry run changes nothing, and exits with 1 when there is something to
+change ([Exit codes](#exit-codes)).
 
 ## Applying
 
@@ -67,26 +66,22 @@ shows the changes as a dry run does, then asks:
 Apply changes? [y/N]
 ```
 
-`y` applies them, and so does `Y`. Any other answer, `yes` and an empty
-line included, leaves the zones as they are: dnsforge says
-`Aborted. Nothing was applied.` and exits with 0. The end of the input
-without an answer, as in a run from cron, does the same, and dnsforge adds
-that `--no-confirm` applies without asking. With nothing to change, it
-doesn't ask.
-
+`y` or `Y` applies them. Any other answer, `yes` included, applies nothing:
+dnsforge says `Aborted. Nothing was applied.` and exits with 0. The end of
+the input without an answer, as in a run from cron, does the same.
 `--no-confirm` applies the changes without asking.
 
 dnsforge sends the changes of each zone as one dynamic update, which the
 server applies whole or refuses whole, and says `Done.` once every zone is
 updated. The zones are updated one after the other, in the order of the
 files and of the zones in them: if one update fails, dnsforge stops there,
-and the zones before it keep their changes. An update carries no
-condition on what the zone held when dnsforge read it, so a change that
-something else makes to the same records in the meantime can be undone.
+and the zones before it keep their changes. Changes that one update
+doesn't hold, such as thousands of new records, go in several ([Changes
+that don't fit in one update](#changes-that-dont-fit-in-one-update)).
 
-Changes that are more than one update holds, about 2600 added A records,
-go in several ([Changes that don't fit in one
-update](#changes-that-dont-fit-in-one-update)).
+dnsforge doesn't read the zone again before it changes it, so a change
+that something else makes to the same records in the meantime can be
+undone.
 
 ## Selecting zones
 
@@ -98,30 +93,24 @@ dnsforge apply --dry-run --zone example.com --zone example.net zones.rhai
 ```
 
 A zone with views is selected whole by its domain, or one view at a time as
-`example.com/internal`. Upper and lower case are the same. The files still
-run whole, but dnsforge loads the keys and reads the servers of the selected
-zones alone. A `--zone` that selects no zone is an error.
+`example.com/internal`. dnsforge loads the keys and reads the servers of
+the selected zones alone.
 
 ## The output
 
-The changes and their count go to the standard output. The note that the
-changes of a zone go in several updates, the question, `Done.`, `Aborted.`,
-the output of `check`, the log and the errors go to the standard error.
+The changes and their count go to the standard output, and all else that
+`apply` and `check` print, such as the question and the errors, to the
+standard error.
 
-`--color` colors the changes: deletions in red, additions in green, and the
-name of each zone in bold. `auto`, the default, colors them when the
-standard output is a terminal, and `always` and `never` do what they say.
+`--color auto`, the default, colors the changes when the standard output is
+a terminal, and `always` and `never` do what they say.
 
-`-v` adds a log of what dnsforge does, on the standard error: the files it
-runs, the keys it loads, the zones it reads and how many records each has,
-and the updates it sends. `-v` logs dnsforge at the debug level, `-vv` at
-the trace level, and `-vvv` the libraries that it uses as well, such as
-its DNS library. With `-v`, `RUST_LOG` in the environment replaces the
-levels that the `-v` give, as in `RUST_LOG=dnsforge=info`.
+`-v` adds a log of what dnsforge does, `-vv` logs more, and `-vvv` logs the
+libraries that it uses as well. With `-v`, `RUST_LOG` in the environment
+replaces the levels that the `-v` give, as in `RUST_LOG=dnsforge=info`.
 
-The log is colored even when it isn't written to a terminal. `NO_COLOR`
-in the environment, set to anything but an empty string, turns its colors
-off, and those of the changes too, though not the bold of the names.
+The log is colored even when it isn't written to a terminal. `NO_COLOR` in
+the environment turns its colors off, and those of the changes too.
 
 ## Exit codes
 
@@ -131,19 +120,11 @@ off, and those of the changes too, though not the bold of the names.
 | 1    | an error, or a dry run that found changes                                                |
 | 2    | the command line was wrong, as with an option that doesn't exist                         |
 
-A dry run that finds changes and one that fails both exit with 1. They
-differ in their output: a dry run that runs to its end ends its standard
-output with the count, and an error prints `Error:` and what went wrong on
-the standard error, with no count.
-
 ## From a script or CI
 
-dnsforge asks for two things on the terminal: the password of an encrypted
-key, and whether to apply. A run that nobody watches uses keys stored
-without a password ([Without a prompt](keys.md#without-a-prompt)), and
-`--no-confirm` or `--dry-run`. Without either, `apply` reads its answer
-from the standard input, and with none there, it says that nothing was
-applied and exits with 0.
+dnsforge asks for the password of an encrypted key, and whether to apply. A
+run that nobody watches uses keys stored without a password ([Without a
+prompt](keys.md#without-a-prompt)), and `--no-confirm` or `--dry-run`.
 
 To apply the zones from a deploy script, check them all first, then apply:
 
@@ -155,7 +136,8 @@ dnsforge apply --no-confirm --color never zones/*.rhai
 
 `check` needs neither the server nor a key, so it suits a CI job that runs
 for each change to the zone files. To find a zone that its server has
-drifted from, a dry run tells changes from errors by its output:
+drifted from, use a dry run. It exits with 1 when it finds changes and when
+it fails, but prints the count of the changes only when it finds some:
 
 ```sh
 if dnsforge apply --dry-run --color never zones/example.com.rhai >changes.txt; then
