@@ -23,8 +23,7 @@ only file that dnsforge keeps is the keystore of its TSIG keys.
 
 Each [release](https://github.com/rkivalin/dnsforge/releases) has packages
 for Debian, Ubuntu and Arch Linux, archives of the binary for Linux, and a
-`SHA256SUMS` file signed by the maintainer. On macOS, Homebrew builds
-dnsforge from source.
+`SHA256SUMS` file signed by the maintainer.
 
 <!-- github -->
 Below, put the number of the

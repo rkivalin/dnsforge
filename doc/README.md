@@ -14,12 +14,15 @@ but the zone on the server.
   TSIG key that dnsforge needs, with BIND 9 as the example, split views
   included.
 - [TSIG keys](keys.md): adding, listing and removing keys, where the
-  keystore is, its encryption, and keys for scripts that run unattended.
-- [Writing zones](zones.md): the script language, every function, records
-  that something else manages, the environment, several zones and views,
-  and sharing records between zones.
+  keystore is, its encryption, keys for scripts that run unattended, and the
+  format of the keystore.
+- [Writing zones](zones.md): the script language, names, every function,
+  records that something else manages, the environment, several zones and
+  views, and sharing records between zones.
 - [Running dnsforge](running.md): checking zone files, dry runs, applying,
-  selecting zones, the output, exit codes, and use from a script or CI.
-- [Troubleshooting](troubleshooting.md): the errors that dnsforge reports,
-  what each means and what to do, and changes that come back on every run.
+  selecting zones, the output, exit codes, use from a script or CI, and the
+  options.
+- [Troubleshooting](troubleshooting.md): the errors whose message alone
+  doesn't say what to do, why BIND refuses an update, and changes that come
+  back on every run.
 - [Upgrading](upgrading.md): versions, and what each upgrade asks.
