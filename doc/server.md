@@ -38,9 +38,8 @@ The file goes into the server's configuration as it is, and into
 dnsforge's keystore with `dnsforge key add example-key.key`
 ([TSIG keys](keys.md)). The name in the file is the one that dnsforge
 sends with each request, and the one by which the server finds the key.
-Upper and lower case make no difference in it: dnsforge sends it in lower
-case. Keep the file where only its owner can read it: its secret is all
-that a client needs to change the zone.
+Keep the file where only its owner can read it: its secret is all that a
+client needs to change the zone.
 
 ## BIND 9
 
@@ -93,9 +92,8 @@ These directives were tried with BIND 9.20.
 ### The zone's file and its serial
 
 BIND raises the serial of the zone's SOA record with each update, so its
-secondaries get the changes: by one, or as `serial-update-method` of the
-zone says, to the time or to the date. Once a zone takes updates, its latest
-records are in the journal, not in its file. To edit the file by hand,
+secondaries get the changes. Once a zone takes updates, its latest records
+are in the journal, not in its file. To edit the file by hand,
 `rndc freeze` first, which writes the journal into the file and holds the
 updates, and `rndc thaw` after, which loads the file and takes updates
 again:
@@ -108,27 +106,6 @@ sudo rndc thaw example.com
 
 While the zone is frozen, BIND refuses every update, those of dnsforge
 too.
-
-An update of dnsforge that changes the SOA record itself brings its serial:
-the one that the zone had plus one, whatever `serial-update-method` says
-([The SOA record](zones.md#the-soa-record)). BIND takes it as it is and
-doesn't raise it again for the other changes of that update. The next
-update without an SOA record goes by the method of the zone again:
-
-- The secondaries of the zone need nothing: the serial is greater than the
-  one that they have, so they transfer the zone as after any update. After
-  4294967295, the greatest serial, comes 1, which a secondary takes for
-  greater, as RFC 1982 has it. dnsforge never sends 0, as BIND never
-  raises a serial to 0.
-- With the `date` method, or where the serial is a date by hand, the serial
-  after a change of the SOA record is the last one plus one, not the date
-  of that day: `2026010203` becomes `2026010204` on any day, and
-  `2026010299` becomes `2026010300`. The next update sets the date of its
-  day, or adds one while the serial is ahead of that. A serial written by
-  hand has to be greater than the zone's, as always.
-- With the `unixtime` method, the same: the serial is the last one plus
-  one, and the next update sets the time, or adds one while the serial is
-  ahead of it.
 
 ## Split views
 
@@ -171,3 +148,13 @@ The zone file then has a `zone()` for each view, with its key and the name
 of the view ([Split views](zones.md#split-views)). The name of the view is
 dnsforge's own label for it, in its output and for `--zone`: the key
 chooses the view on the server.
+
+## Advanced
+
+### The serial after a change of the SOA record
+
+An update that changes the SOA record brings the zone's serial plus one,
+whatever `serial-update-method` of the zone says. So a serial that is a
+date isn't that of the day: `2026010203` becomes `2026010204` on any day.
+The next update that leaves the SOA record alone goes by the method of the
+zone again.
