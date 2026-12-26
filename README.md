@@ -12,8 +12,7 @@ have. dnsforge reads the zone from its DNS server with a zone transfer
 - **Compared with the server.** The zone on the server is the state: there
   is no state file to keep in step.
 - **One update for each zone**, which the server applies whole or not at
-  all. Changes that one doesn't hold, such as thousands of new records, go
-  in several, and dnsforge says so first.
+  all.
 - **A preview first.** dnsforge shows the changes and asks before it
   applies them, only shows them with `--dry-run`, or applies them without
   asking with `--no-confirm`, for cron and CI.

@@ -97,7 +97,7 @@ asks. `doc/reference.json` is made from the code and changes with it, as
   by a delegation or by the names below it, from the records that the server
   has and what the changes make of them, so with those that a keep rule
   keeps. Names that need each other go in one update. "Changes that don't
-  fit in one update" in `doc/troubleshooting.md` describes the split.
+  fit in one update" in `doc/running.md` has what a user sees of the split.
   `dns/tsig.rs` signs every message with the zone's key, the transfer too,
   as a server whose views are chosen by the key needs: HMAC-SHA256, -SHA384
   or -SHA512, with 300 seconds of fudge.

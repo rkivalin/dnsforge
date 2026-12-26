@@ -49,9 +49,7 @@ Each zone with changes has a line with its name and its key, then a line
 for each record to delete, with `-`, and to add, with `+`: its name in
 full, its TTL, its type and its data. A record that changes, in its data or
 in its TTL alone, is the old one deleted and the new one added. The last
-line counts the changes of all the zones, or says `No changes.` Where the
-changes of a zone go in several updates, a note after the count says so
-([Applying](#applying)).
+line counts the changes of all the zones, or says `No changes.`
 
 A dry run changes nothing, and exits with 0 when there is nothing to
 change and with 1 when there is, as it does on an error
@@ -87,24 +85,8 @@ condition on what the zone held when dnsforge read it, so a change that
 something else makes to the same records in the meantime can be undone.
 
 Changes that are more than one update holds, about 2600 added A records,
-go in several, and dnsforge says so between the count and the question:
-
-```
-6000 changes (6000 additions)
-
-The changes of example.com don't fit in one update and go in 3, one after the other. If one of them fails, those before it stay applied.
-
-Apply changes? [y/N]
-```
-
-The server applies each of them whole or refuses it whole, but not all of
-them as one: between two of them, the zone has a part of the changes. If
-one fails, dnsforge stops there, and the error says which it was and that
-those before it are applied. Once its cause is gone, run `apply` again: it
-compares the zone again and makes the changes that are left. [Changes that
-don't fit in one
-update](troubleshooting.md#changes-that-dont-fit-in-one-update) says what
-goes in which update.
+go in several ([Changes that don't fit in one
+update](#changes-that-dont-fit-in-one-update)).
 
 ## Selecting zones
 
@@ -223,3 +205,29 @@ dnsforge key remove [OPTIONS] <NAME>
 
 A zone file reads any variable of the environment with `env()`
 ([Variables and the environment](zones.md#variables-and-the-environment)).
+
+## Advanced
+
+### Changes that don't fit in one update
+
+An update has at most 65535 bytes, about 2600 added A records. dnsforge
+splits the changes of a zone that are more than that into several updates,
+and says how many, in a dry run and before it asks:
+
+```
+6000 changes (6000 additions)
+
+The changes of example.com don't fit in one update and go in 3, one after the other. If one of them fails, those before it stay applied.
+```
+
+The server applies each update whole, but between two of them the zone has
+a part of the changes. If one fails, dnsforge stops there, and those before
+it stay. Once its cause is gone, run `apply` again: it makes the changes
+that are left.
+
+The changes of one name are never split. Where they are too many for one
+update, dnsforge sends nothing. Make them in parts, each with its own
+`apply`: change, add or take out only some of the records of the name in
+the zone file, apply, and go on with the next ones. **A record that the
+file leaves out is deleted from the server**, so leave the others in the
+file as the server has them.
