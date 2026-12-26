@@ -111,7 +111,7 @@ asks. `doc/reference.json` is made from the code and changes with it, as
 - `display.rs` prints the changes, in columns, and their count on the
   standard output, colored as `--color` says. `error.rs` has the kinds of
   error, with the words that start their messages, such as `DNS error:`
-  and `key error:`, which `doc/troubleshooting.md` quotes.
+  and `key error:`.
 - `reference.rs` and `reference_data.rs` are built in the tests alone, as
   [The reference](#the-reference) says.
 - `examples/example.rhai` is a zone file that calls most of the functions.
