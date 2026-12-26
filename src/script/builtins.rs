@@ -850,7 +850,7 @@ pub(crate) mod tests {
                 r#"soa("Ns1.Example.net.", "Admin.Example.net.", #{})"#,
                 "Ns1.Example.net. Admin.Example.net. 0 43200 7200 1209600 3600",
             ),
-            // hickory writes this one in lower case, as doc/zones.md says.
+            // hickory writes this one in lower case.
             (
                 r#"srv("_sip._tcp", 1, 2, 3, "Sip.Example.net.")"#,
                 "1 2 3 sip.example.net.",

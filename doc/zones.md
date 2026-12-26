@@ -55,11 +55,6 @@ dnsforge adds the functions below, and runs the script from top to bottom:
 follows goes to the zone that the last `zone()` started. A script that
 starts no zone is an error.
 
-A script may run at most 200 000 operations, which a loop that never ends
-reaches, and its arrays may have up to 10 000 items, its maps 1000, and its
-strings 1 000 000 bytes. A chain of imports may have 32 files
-([Modules](#modules)).
-
 ## Names
 
 The first argument of a record is its name, relative to the zone: `www` in
@@ -68,62 +63,16 @@ is a wildcard. A name that ends with a dot is taken as it is, as in
 `"www.example.com."`.
 
 A name that a record points to, the target of an NS, CNAME, MX or SRV
-record and the names of the SOA record, is taken as it is written, never
-relative to the zone, so write it in full. The dot at its end makes no
-difference, and neither does upper or lower case: `"mail.example.com."` and
-`"mail.example.com"` are the same name, and `"mail"` is `mail.` at the
-root, not a name in the zone. `"@"` isn't the zone there, but an error. The
-changes show the name with the dot.
+record and the names of the SOA record, is never relative to the zone, so
+write it in full, with or without the dot at its end: `"mail"` is `mail.`
+at the root, not a name in the zone.
 
-A label, the part of a name between two dots, takes every printable ASCII
-character but a space: `"_dmarc"`, `"a+b"`, or `"0/25"`, as the delegation
-of a part of a reverse zone has it (RFC 2317). What can't stand for itself
-follows a backslash, as in the zone file of a server (RFC 1035), and a
-string of a script has each backslash twice:
+Upper and lower case are the same to dnsforge: a record that the server has
+as `WWW.example.com.` is the `www` of the script, and no change.
 
-- `"first\\.last"` has a dot inside its one label, and `"a\\\\b"` a
-  backslash. Any other printable character that isn't a digit may follow a
-  backslash too, and is itself: `"\\@"` is a label of the one character
-  `@`, not the zone.
-- `"a\\032b"` has a space: three digits are a byte by its decimal value,
-  from `000` to `255`, and the only way to write one that isn't a printable
-  character.
-
-```rhai
-ns("0/25", "ns1.example.net.");
-cname("1", "1.0/25.2.0.192.in-addr.arpa.");
-keep("a\\032b", "TXT");
-```
-
-The changes show a name in the same form, with one backslash where a string
-has two, so a script can write any name that they show.
-
-A label has 63 bytes at most, and a whole name, with its zone, 255, a byte
-for each dot and one for its end included. dnsforge refuses a longer one,
-and an empty label, as in `"www..lab"`. A server may refuse more: by
-default, BIND takes no `/` or `_` in the name of an A, AAAA or MX record,
-nor in the name of the host that an MX, NS or SRV record points to
-([An update that BIND refuses](troubleshooting.md#an-update-that-bind-refuses)).
-
-The case of a name makes no difference in the DNS, and none when dnsforge
-compares: a record that the server has as `WWW.example.com.` is the `www` of
-the script, no change, and stays as the server has it. The same goes for a
-keep rule, and for a name that a record points to. A record that dnsforge
-adds gets the case that the script has, `"WWW"` in the zone `"Example.com"`
-as `WWW.Example.com.`, but the target of an SRV record is always sent in
-lower case, though the changes show it as it is written.
-
-To change the case of a name that the server has, take its records out of
-the script and apply, then put them back in the new case and apply again. In
-between, the server doesn't have them. Which case it keeps is the server's
-matter: BIND has one for the records of a name and type together, that of
-the record added last.
-
-An internationalized name is written in its punycode form, as the DNS has
-it: `"xn--bcher-kva"` for `bücher`. That goes for the zone, the names of its
-records and keep rules, and the names that a record points to. dnsforge
-shows such a name in the same form, and refuses one with letters outside
-ASCII.
+An internationalized name is written in its punycode form, as in
+`"xn--bcher-kva"` for `bücher`. A dot or a space inside a part of a name
+has [an escape](#special-characters-in-names).
 
 ## Setting up a zone
 
@@ -132,10 +81,7 @@ ASCII.
 The DNS server of the zones that follow: a host name or an IPv4 address,
 with `:` and a port if it isn't 53, as in `"ns1.example.com"` or
 `"192.0.2.53:5353"`. An IPv6 address is written in brackets, with the port
-even if it is 53: `"[2001:db8::53]:53"`. dnsforge looks a host name up when
-it connects, with the host's resolver, and uses the first address. `check`
-doesn't connect, so it doesn't check the server ([The DNS
-server](server.md)).
+even if it is 53: `"[2001:db8::53]:53"` ([The DNS server](server.md)).
 
 ### `zone(domain, key_name)` and `zone(domain, key_name, view)`
 
@@ -150,11 +96,10 @@ split views ([Split views](#split-views)). dnsforge shows a view as
 
 ### `ttl(seconds)`
 
-The TTL of the records that follow, in seconds, from 0 to 2147483647 (RFC
-2181), until the next `ttl()` or `zone()`. It is 3600 at the start of each
-zone, so `ttl()` comes after the `zone()` that it is for, and before the
-first `zone()` it is an error. dnsforge compares TTLs too: a record whose
-TTL differs from the server's is a change.
+The TTL of the records that follow, in seconds, until the next `ttl()` or
+`zone()`. It is 3600 at the start of each zone, so `ttl()` comes after the
+`zone()` that it is for. dnsforge compares TTLs too: a record whose TTL
+differs from the server's is a change.
 
 Records of the same name and type form one set on the server, which has a
 single TTL. Give them the same TTL: the server keeps one for all of them,
@@ -176,9 +121,8 @@ and dnsforge shows the others as changes on every run.
 | `openpgpkey(name, key)`                     | an OPENPGPKEY record                              |
 | `soa(mname, rname, params)`                 | the SOA record of the zone                        |
 
-A priority, a weight and a port are numbers from 0 to 65535, and the timers
-of `soa()` are from 0 to 2147483647, as a TTL is. A number outside its
-range is an error, which `check` finds too.
+A priority, a weight and a port are numbers from 0 to 65535, and a TTL and
+the timers of `soa()` are from 0 to 2147483647.
 
 ### Addresses
 
@@ -207,8 +151,8 @@ txt("@", "v=spf1 mx -all");
 txt("_dmarc", "v=DMARC1; p=quarantine");
 ```
 
-The number of `mx()` is the priority, from 0 to 65535: mail goes to the host
-with the lowest first.
+The number of `mx()` is the priority: mail goes to the host with the lowest
+first.
 
 ### Name servers and delegations
 
@@ -224,8 +168,7 @@ a("ns1.lab", "192.0.2.54");
 delegates a name in the zone to another server, here with the address of
 that server as a glue record. The zone's own NS records are records like
 the others: list each of them, since dnsforge deletes those that the script
-leaves out. BIND never deletes the last NS record of a zone, and ignores
-that part of an update.
+leaves out.
 
 ### Text
 
@@ -237,9 +180,7 @@ txt("selector._domainkey", "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMI
 A TXT record is one to four strings. A string of a TXT record holds at
 most 255 bytes, so a longer value, such as a DKIM key, is split into
 several strings, which the reader of the record joins. `check` doesn't
-find a string that is too long: a dry run and `apply` do, and stop before
-they show any changes
-([Troubleshooting](troubleshooting.md#preparing-the-updates)).
+find a string that is too long, but a dry run does.
 
 ### Services
 
@@ -248,9 +189,6 @@ srv("_imaps._tcp", 0, 1, 993, "mail.example.com.");
 srv("_sip._tcp", 10, 60, 5060, "sip.example.com.");
 ```
 
-The arguments are the name, the priority, the weight, the port and the
-target. The three numbers are each from 0 to 65535.
-
 ### Certificate authorities
 
 ```rhai
@@ -258,23 +196,16 @@ caa("@", "issue", "ca.example.net");
 caa("@", "issuewild", "ca.example.net");
 ```
 
-The tag is `issue` or `issuewild`, and the value is the domain of the
-certificate authority, as it documents it. The record holds the domain
-without a dot at its end, as RFC 8659 has it, even when the script writes
-one. dnsforge writes no parameters after the domain, no flags, and no other
-tags, such as `iodef`.
+The tag is `issue`, or `issuewild` for wildcard certificates, and the value
+is the domain of the certificate authority, as it documents it. dnsforge
+writes no parameters after the domain, no flags, and no other tags, such as
+`iodef`.
 
 The value `";"` allows no certificate authority:
 
 ```rhai
 caa("@", "issue", ";");
 ```
-
-With `issue`, no authority may issue a certificate for the name, and with
-`issuewild`, none may issue a wildcard certificate. That holds while no
-other record of the name with the same tag names an authority, and an
-`issuewild` record decides over `issue` for wildcard certificates. dnsforge
-refuses an empty value and `"."`.
 
 ### OpenPGP keys
 
@@ -303,41 +234,23 @@ soa("ns1.example.com.", "hostmaster.example.com.", #{
 
 `soa(mname, rname, params)` describes the SOA record of the zone: the
 primary name server, the mailbox of the zone's administrator with its `@`
-written as a dot, and a map of the four timers, in seconds, from 0 to
-2147483647 each. A dot before the `@` is written with a backslash, as
-`"first\\.last.example.com."` for `first.last@example.com`. A timer that
-the map leaves out takes its default, the value shown above, so `#{}` gives
-all four. A key that isn't one of the four, as they are written here in
-lower case, is an error. The record's TTL is the one that `ttl()` set last.
+written as a dot, and a map of the four timers, in seconds. A dot before
+the `@` is written with a backslash, as `"first\\.last.example.com."` for
+`first.last@example.com`. A timer that the map leaves out takes its
+default, the value shown above, so `#{}` gives all four. The record's TTL is
+the one that `ttl()` set last.
 
-`soa()` takes no serial, and dnsforge compares the other fields and the
-TTL. A script without `soa()` leaves the SOA record as the server has it.
-
-When a field or the TTL differs, dnsforge sends the SOA record with the
-server's serial plus one, as a server ignores an SOA record in an update
-whose serial isn't greater than the zone's (RFC 2136). A dry run shows the
-record as dnsforge sends it, here with another `refresh`:
-
-```
-example.com (example-key):
-  - example.com. 86400 IN SOA ns1.example.com. hostmaster.example.com. 7 43200 7200 1209600 3600
-  + example.com. 86400 IN SOA ns1.example.com. hostmaster.example.com. 8 21600 7200 1209600 3600
-
-2 changes (1 addition, 1 deletion)
-```
-
-An update that changes only other records has no SOA record in it, and the
-server raises the serial by its own method ([The zone's file and its
-serial](server.md#the-zones-file-and-its-serial)).
+A script without `soa()` leaves the SOA record as the server has it.
+`soa()` takes no serial: a change of the record raises the server's by one
+([The serial after a change of the SOA
+record](server.md#the-serial-after-a-change-of-the-soa-record)).
 
 ### Records of other types
 
-dnsforge writes the types above. A zone may hold records of other types,
-such as PTR, TLSA, SSHFP or DS, but dnsforge deletes them as it does any
-record that the script doesn't add, unless a keep rule keeps them. It
-leaves alone the records that DNSSEC signing adds (RRSIG, NSEC, NSEC3,
-NSEC3PARAM, DNSKEY, CDS and CDNSKEY), and records of types that it doesn't
-know.
+dnsforge deletes records of other types, such as PTR, TLSA, SSHFP or DS, as
+it does any record that the script doesn't add, unless a keep rule keeps
+them. It leaves alone the records that DNSSEC signing adds, and records of
+types that it doesn't know.
 
 ## Records that something else manages
 
@@ -353,19 +266,10 @@ keep("_25._tcp.mail", "TLSA");
 keep("laptop", "ANY");
 ```
 
-The type is written as in `"TXT"`, in upper or lower case. One that dnsforge
-doesn't know is an error, and so are `"*"` and a type that no record of a
-zone has, such as `"AXFR"`.
-
-The name is relative to the zone, as the name of a record is, and a rule
-keeps that name alone, not the names below it. A `*` in it is the label of a
-wildcard record: `keep("*.apps", "A")` keeps the A records of `*.apps`, and
-not those of `web.apps`. `keep("@", "ANY")` keeps the records of the zone
-itself, its NS records too, and `soa()` still changes the SOA record.
-
-Where the script has a record of a name and type that a rule keeps, and the
-server has another, `apply` adds the script's beside it. `dnsforge check`
-counts the keep rules of each zone.
+The name is relative to the zone, as the name of a record is. A rule keeps
+that name alone, not the names below it, and a `*` in it is the wildcard
+record itself: `keep("*.apps", "A")` keeps the A records of `*.apps`, and
+not those of `web.apps`.
 
 ## Variables and the environment
 
@@ -397,10 +301,8 @@ if env("STAGING_IP") != () {
 ttl(parse_int(env("DNS_TTL", "3600")));
 ```
 
-The value is a string. `parse_int` makes a number of it, for `ttl()` and
-the other numbers. A script reads the environment each time it runs, in
-`check`, a dry run and `apply` alike, so they see the same zone only in the
-same environment.
+The value is a string, and `parse_int` makes a number of it. `check`, a dry
+run and `apply` each read the environment, so run them in the same one.
 
 ## Several zones in a file
 
@@ -479,8 +381,11 @@ mail("v=spf1 mx -all");
 
 ### Modules
 
-`import` runs another file. With `as`, its functions and the constants
-that it exports are used through the name that `as` gives it:
+`import` runs another file. For each zone file that dnsforge is given, a file
+runs once, however many imports name it, so records that several zones of
+that zone file share go in a function, which each zone calls. With `as`, the
+functions of the file and the constants that it exports are used through the
+name that `as` gives it:
 
 ```rhai
 // common.rhai
@@ -510,8 +415,7 @@ import "example.com.rhai";
 import "example.net.rhai";
 ```
 
-An `import` may also be inside a block, such as that of an `if`, and runs
-its file when the script gets there:
+An `import` may also be inside a block, such as that of an `if`:
 
 ```rhai
 if env("STAGING", "") != "" {
@@ -519,12 +423,8 @@ if env("STAGING", "") != "" {
 }
 ```
 
-A name that `as` gives inside a block ends with the block.
-
 A path in `import` is taken from the folder of the file that the `import`
-is in, whatever the current directory is and whichever file dnsforge was
-given. So a file finds what it imports whether it is run itself or imported
-from another folder:
+is in, whatever the current directory is:
 
 ```rhai
 // all.rhai
@@ -536,14 +436,36 @@ import "zones/example.com.rhai";
 import "../common.rhai" as common;
 ```
 
-A file that several others import runs once. A file can't import itself,
-nor can files import each other: dnsforge refuses such a cycle, and names
-its files.
-
-A chain of files, each of which imports the next, may have 32 files, the
-one that dnsforge was given included. How many files one file imports
-doesn't count towards that.
-
 The name of the file is written in full, with `.rhai`, which dnsforge puts
 in place of anything after the last dot: `import "example.com"` would look
 for `example.rhai`.
+
+## Advanced
+
+### Special characters in names
+
+A label, the part of a name between two dots, takes every printable ASCII
+character but a space as it is, as in `"_dmarc"`, or in `"0/25"` for the
+delegation of a part of a reverse zone (RFC 2317). A backslash comes before
+a dot or a backslash that is inside a label. A space, or any other byte, is
+a backslash and three digits, its decimal value from `000` to `255`. A
+string of a script has each backslash twice:
+
+```rhai
+ns("0/25", "ns1.example.net.");
+txt("first\\.last", "a dot inside the label");
+keep("a\\032b", "TXT");
+```
+
+dnsforge shows a name in the same form, with one backslash where a string
+has two, so a script can write any name that dnsforge shows.
+
+A label has 63 bytes at most, and a whole name, with its zone, 255, a byte
+for each dot and one for its end included.
+
+### Limits of a script
+
+A script may run at most 200 000 operations, which a loop that never ends
+reaches. Its arrays may have up to 10 000 items, its maps 1000, and its
+strings 1 000 000 bytes. A chain of files, each of which imports the next,
+may have 32 files, the one that dnsforge was given included.
