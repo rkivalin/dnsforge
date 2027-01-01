@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::{self, Write};
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::net::{Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -159,23 +159,23 @@ pub fn check(files: &[impl AsRef<Path>]) -> Result<()> {
     for file in files {
         let file = file.as_ref();
         let zones = crate::script::evaluate_file(file)?;
-        eprintln!(
-            "{}: {} zone{}",
-            file.display(),
-            zones.len(),
-            if zones.len() == 1 { "" } else { "s" }
-        );
+        eprintln!("{}: {}", file.display(), counted(zones.len(), "zone"));
         for zone in &zones {
             eprintln!(
-                "  {} ({}, {} records, {} keep rules)",
+                "  {} ({}, {}, {})",
                 zone.label(),
                 zone.key_name,
-                zone.records.len(),
-                zone.keeps.len()
+                counted(zone.records.len(), "record"),
+                counted(zone.keeps.len(), "keep rule")
             );
         }
     }
     Ok(())
+}
+
+/// A count with its noun, which takes an `s` unless there is one.
+fn counted(count: usize, noun: &str) -> String {
+    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }
 
 /// Resolve a server address string to a SocketAddr (defaulting to port 53).
@@ -188,7 +188,70 @@ fn resolve_server(server: &str) -> Result<SocketAddr> {
 
     addr_str
         .to_socket_addrs()
-        .map_err(|e| Error::Dns(format!("failed to resolve DNS server '{server}': {e}")))?
+        .map_err(|e| {
+            let problem = ipv6_hint(server).unwrap_or_else(|| e.to_string());
+            Error::Dns(format!(
+                "failed to resolve DNS server '{server}': {problem}"
+            ))
+        })?
         .next()
         .ok_or_else(|| Error::Dns(format!("DNS server '{server}' resolved to no addresses")))
+}
+
+/// How to write a server that is an IPv6 address, bare or in brackets, without a
+/// port.
+fn ipv6_hint(server: &str) -> Option<String> {
+    let in_brackets = server.strip_prefix('[').and_then(|s| s.strip_suffix(']'));
+    let address = in_brackets.unwrap_or(server);
+    address.parse::<Ipv6Addr>().ok()?;
+    Some(format!(
+        "write an IPv6 address in brackets and with its port, as in '[{address}]:53'"
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_how_to_write_an_ipv6_address_that_does_not_resolve() {
+        // None of these is looked up, as what follows the last colon is no port.
+        for (server, written) in [
+            ("2001:db8::", "[2001:db8::]:53"),
+            ("2001:DB8::c0de", "[2001:DB8::c0de]:53"),
+            ("[::1]", "[::1]:53"),
+            ("[2001:db8::53]", "[2001:db8::53]:53"),
+        ] {
+            assert_eq!(
+                resolve_server(server).unwrap_err().to_string(),
+                format!(
+                    "DNS error: failed to resolve DNS server '{server}': write an IPv6 address in \
+                     brackets and with its port, as in '{written}'"
+                )
+            );
+        }
+        assert_eq!(
+            ipv6_hint("2001:db8::53").unwrap(),
+            "write an IPv6 address in brackets and with its port, as in '[2001:db8::53]:53'"
+        );
+    }
+
+    #[test]
+    fn keeps_the_reason_for_a_server_that_is_no_ipv6_address() {
+        for server in ["192.0.2.53:dns", "[2001:db8::53]:70000"] {
+            let error = resolve_server(server).unwrap_err().to_string();
+            assert!(error.ends_with("': invalid port value"), "{error}");
+        }
+        for server in ["ns1.example.com", "192.0.2.53", "[2001:db8::53", "[]", ""] {
+            assert_eq!(ipv6_hint(server), None, "{server}");
+        }
+    }
+
+    #[test]
+    fn resolves_an_ipv6_address_with_a_port_with_and_without_brackets() {
+        for server in ["::1:5399", "[::1]:5399"] {
+            let address = resolve_server(server).unwrap();
+            assert_eq!(address, "[::1]:5399".parse().unwrap(), "{server}");
+        }
+    }
 }

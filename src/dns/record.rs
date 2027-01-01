@@ -1,5 +1,6 @@
 use std::fmt;
 
+use hickory_proto::rr::rdata::caa::{CAA, Value};
 use hickory_proto::rr::rdata::{ANAME, CNAME, HTTPS, NS, PTR, SVCB};
 use hickory_proto::rr::{Name, RData, RecordType};
 
@@ -9,8 +10,8 @@ use crate::dns::name;
 ///
 /// Uses hickory's `RData` directly to avoid lossy string round-tripping. Two
 /// records are equal without regard to case in their names and in the names in
-/// their data, as in the DNS.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// their data, as in the DNS, and in the domain of a CAA record's issuer.
+#[derive(Debug, Clone, Eq)]
 pub struct Record {
     /// Absolute name, with the case that the script or the server gives it
     pub name: Name,
@@ -20,6 +21,39 @@ pub struct Record {
     pub rtype: RecordType,
     /// Record data (structured, not string)
     pub rdata: RData,
+}
+
+impl Record {
+    /// Whether two records have the same data, by the rules of [`Record`].
+    pub fn has_data_of(&self, other: &Self) -> bool {
+        match (&self.rdata, &other.rdata) {
+            (RData::CAA(data), RData::CAA(other)) => caseless(data) == caseless(other),
+            (data, other) => data == other,
+        }
+    }
+}
+
+impl PartialEq for Record {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.ttl == other.ttl
+            && self.rtype == other.rtype
+            && self.has_data_of(other)
+    }
+}
+
+/// A CAA record to compare with another one: the domain that an `issue` or an
+/// `issuewild` has before its parameters is in lower case.
+fn caseless(caa: &CAA) -> CAA {
+    let mut caa = caa.clone();
+    if caa.tag().is_issue() || caa.tag().is_issuewild() {
+        let mut value = caa.raw_value().to_vec();
+        let end = value.iter().position(|&byte| byte == b';');
+        let end = end.unwrap_or(value.len());
+        value[..end].make_ascii_lowercase();
+        caa.set_value(Value::Unknown(value));
+    }
+    caa
 }
 
 impl fmt::Display for Record {
@@ -224,6 +258,73 @@ mod tests {
         {
             let expected = plain_data.to_string().replace(plain, shown);
             assert_eq!(format_rdata(&data), expected);
+        }
+    }
+
+    /// A CAA record as a server sends it, with the flags, the tag and the value.
+    fn caa(flags: u8, tag: &str, value: &str) -> Record {
+        use hickory_proto::serialize::binary::{BinDecoder, Restrict};
+
+        let length = u8::try_from(tag.len()).unwrap();
+        let bytes = [&[flags, length], tag.as_bytes(), value.as_bytes()].concat();
+        let length = Restrict::new(u16::try_from(bytes.len()).unwrap());
+        let rdata = RData::read(&mut BinDecoder::new(&bytes), RecordType::CAA, length).unwrap();
+        Record {
+            name: Name::from_ascii("example.com.").unwrap(),
+            ttl: 3600,
+            rtype: RecordType::CAA,
+            rdata,
+        }
+    }
+
+    #[test]
+    fn compares_the_issuer_of_a_caa_record_without_its_case_and_nothing_else_of_it() {
+        for tag in ["issue", "issuewild"] {
+            for (value, other) in [
+                ("CA.Example.net", "ca.example.net"),
+                ("CA.Example.net; Account=Ab", "ca.example.NET; Account=Ab"),
+                // hickory can't read these.
+                ("CA.Example.net ; a=b", "ca.example.net ; a=b"),
+                ("CA%.Example.net", "ca%.example.net"),
+            ] {
+                assert_eq!(caa(0, tag, value), caa(0, tag, other), "{tag}");
+            }
+            for (value, other) in [
+                ("ca.example.net", "ca2.example.net"),
+                ("ca.example.net", "ca.example.net."),
+                ("ca.example.net", "ca.example.net;"),
+                ("ca.example.net; a=b", "ca.example.net;a=b"),
+                ("ca.example.net; account=ab", "ca.example.net; Account=ab"),
+                ("ca.example.net; account=ab", "ca.example.net; account=Ab"),
+                ("ca.example.net; a=b; c=d", "ca.example.net; a=b; c=D"),
+                (";", "; a=b"),
+            ] {
+                assert_ne!(caa(0, tag, value), caa(0, tag, other), "{tag}");
+            }
+        }
+        let record = caa(0, "issue", "ca.example.net");
+        for other in [
+            caa(128, "issue", "ca.example.net"),
+            caa(1, "issue", "ca.example.net"),
+            caa(0, "issuewild", "ca.example.net"),
+            caa(0, "ISSUE", "ca.example.net"),
+            Record {
+                ttl: 60,
+                ..record.clone()
+            },
+        ] {
+            assert_ne!(record, other);
+        }
+        for (tag, value, other) in [
+            (
+                "iodef",
+                "https://example.com/Caa",
+                "https://example.com/caa",
+            ),
+            ("contactemail", "A@example.com", "a@example.com"),
+        ] {
+            assert_eq!(caa(0, tag, value), caa(0, tag, value));
+            assert_ne!(caa(0, tag, value), caa(0, tag, other));
         }
     }
 

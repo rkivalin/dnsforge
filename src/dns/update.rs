@@ -298,7 +298,7 @@ fn needs(
                 && let host = mx.exchange()
                 && added
                     .iter()
-                    .any(|added| added.ttl != record.ttl || added.rdata == record.rdata)
+                    .any(|added| added.ttl != record.ttl || added.has_data_of(record))
             {
                 let gained = gained
                     .entry(host)
@@ -351,14 +351,14 @@ fn records_after<'a>(
         if change.is_add() {
             let beside = |other: &&record::Record| (other.rtype == RecordType::CNAME) != is_alias;
             if !records.iter().any(beside) {
-                records.retain(|other| !is_alias && other.rdata != record.rdata);
+                records.retain(|other| !is_alias && !other.has_data_of(record));
                 records.push(record);
             }
         } else {
             let servers = records.iter().filter(|r| r.rtype == RecordType::NS);
             let is_last = record.rtype == RecordType::NS && record.name == *zone;
             if !(is_last && servers.count() == 1) {
-                records.retain(|other| other.rdata != record.rdata);
+                records.retain(|other| !other.has_data_of(record));
             }
         }
     }
@@ -554,11 +554,20 @@ impl<'a> Hosts<'a> {
     }
 }
 
+/// Why an update failed, which says whether its changes can be on the server.
+enum Failure {
+    /// The server didn't make the changes.
+    NotApplied(String),
+    /// The server got the update, and no answer says what became of it.
+    Unanswered(String),
+}
+
 /// Sends the updates of [`plan_updates`] to the server of a zone, one after the
 /// other, and stops at the first that fails.
 ///
 /// The error of one among several says which of them it is and that those before
-/// it are applied.
+/// it are applied. The error of one without an answer that counts says that the
+/// server may have applied it.
 pub async fn apply_updates(
     server_addr: SocketAddr,
     zone: &ZoneDefinition,
@@ -574,23 +583,44 @@ pub async fn apply_updates(
             changes.len()
         );
         let applied = apply_update(server_addr, &zone.name, changes, signer).await;
-        applied.map_err(|error| match error {
-            Error::Dns(message) if count > 1 => {
-                let state = match before {
-                    0 => "none of them is applied".to_string(),
-                    1 => "the one before it is applied".to_string(),
-                    _ => format!("the {before} before it are applied"),
-                };
-                Error::Dns(format!(
-                    "update {} of {count} for {} failed, and {state}: {message}",
-                    before + 1,
-                    zone.label()
-                ))
-            }
-            error => error,
-        })?;
+        applied.map_err(|failure| Error::Dns(describe(failure, zone, before, count)))?;
     }
     Ok(())
+}
+
+/// The message for the failure of one of `count` updates of a zone, after
+/// `before` others that are applied.
+fn describe(failure: Failure, zone: &ZoneDefinition, before: usize, count: usize) -> String {
+    let update = format!("update {} of {count} for {}", before + 1, zone.label());
+    match failure {
+        Failure::NotApplied(message) if count == 1 => message,
+        Failure::NotApplied(message) => {
+            let state = match before {
+                0 => "none of them is applied".to_string(),
+                1 => "the one before it is applied".to_string(),
+                _ => format!("the {before} before it are applied"),
+            };
+            format!("{update} failed, and {state}: {message}")
+        }
+        Failure::Unanswered(reason) => {
+            let update = match count {
+                1 => format!("the update for {}", zone.label()),
+                _ => update,
+            };
+            let state = match before {
+                0 => "the server may have applied it".to_string(),
+                1 => "the one before it is applied, the server may have applied this one too"
+                    .to_string(),
+                _ => format!(
+                    "the {before} before it are applied, the server may have applied this one too"
+                ),
+            };
+            format!(
+                "{update} got no valid answer: {reason}; {state}, and 'dnsforge apply --dry-run' \
+                 shows what it has"
+            )
+        }
+    }
 }
 
 /// Applies changes to a zone via one RFC 2136 dynamic update, or sends nothing
@@ -600,20 +630,34 @@ async fn apply_update(
     zone: &Name,
     changes: &[Change],
     signer: &dyn MessageFinalizer,
-) -> Result<()> {
-    let connection = Connection::open(server_addr)
-        .await
-        .map_err(|e| Error::Dns(format!("update connection to {server_addr} failed: {e}")))?;
+) -> std::result::Result<(), Failure> {
+    let not_applied = |e| Failure::NotApplied(format!("DNS update failed: {e}"));
 
-    let response = connection
+    let connection = Connection::open(server_addr).await.map_err(|e| {
+        Failure::NotApplied(format!("update connection to {server_addr} failed: {e}"))
+    })?;
+    let mut responses = connection
         .send(update_message(zone, changes), signer)
         .await
-        .map_err(failed)?
-        .next()
-        .await
-        .map_err(failed)?;
+        .map_err(not_applied)?;
 
-    check_update_response(response.map(|response| response.response_code()))
+    let answer = responses.next().await;
+    check_answer(answer.map(|response| response.map(|response| response.response_code())))
+}
+
+/// Turns the response code of the answer to an update that was sent, or the
+/// lack of an answer that counts, into a failure.
+fn check_answer(
+    code: std::result::Result<Option<ResponseCode>, ConnectionError>,
+) -> std::result::Result<(), Failure> {
+    match code {
+        Ok(Some(code)) => check_update_response(code).map_err(Failure::NotApplied),
+        Ok(None) => Err(Failure::Unanswered("none came within 30 seconds".into())),
+        Err(e @ ConnectionError::SignatureRefused) => {
+            Err(Failure::NotApplied(format!("DNS update failed: {e}")))
+        }
+        Err(e) => Err(Failure::Unanswered(e.to_string())),
+    }
 }
 
 /// Builds the update that makes changes to a zone.
@@ -669,30 +713,25 @@ fn in_update_order<'a>(zone: &Name, changes: &'a [Change]) -> impl Iterator<Item
 fn is_added_again(deleted: &record::Record, changes: &[Change]) -> bool {
     changes.iter().any(|change| {
         matches!(change, Change::Add(added)
-            if added.name == deleted.name && added.rdata == deleted.rdata)
+            if added.name == deleted.name && added.has_data_of(deleted))
     })
 }
 
-/// Turns the response code of an update, or the lack of an answer, into an
-/// error. A server has nothing but the code to say why it refuses one.
-fn check_update_response(code: Option<ResponseCode>) -> Result<()> {
-    let Some(code) = code else {
-        return Err(Error::Dns("DNS update: no response".into()));
-    };
+/// Turns the response code of an update into the message of an error. A server
+/// has nothing but the code to say why it refuses one.
+fn check_update_response(code: ResponseCode) -> std::result::Result<(), String> {
     match code {
         ResponseCode::NoError => Ok(()),
-        ResponseCode::Refused => Err(Error::Dns(
+        ResponseCode::Refused => Err(
             "update REFUSED by server: it doesn't let this key make these changes, or doesn't take \
              the zone that they would leave; its log says why"
                 .into(),
-        )),
-        ResponseCode::NotAuth => Err(Error::Dns(
-            "server is not authoritative for this zone (NOTAUTH)".into(),
-        )),
-        ResponseCode::NotZone => Err(Error::Dns(
-            "update name is not within the zone (NOTZONE)".into(),
-        )),
-        _ => Err(Error::Dns(format!("server responded with {code}"))),
+        ),
+        ResponseCode::NotAuth => {
+            Err("server is not authoritative for this zone (NOTAUTH)".into())
+        }
+        ResponseCode::NotZone => Err("update name is not within the zone (NOTZONE)".into()),
+        _ => Err(format!("server responded with {code}")),
     }
 }
 
@@ -700,7 +739,10 @@ fn check_update_response(code: Option<ResponseCode>) -> Result<()> {
 mod tests {
     use super::*;
     use crate::diff::{compute_changes, is_kept};
-    use crate::dns::connection::tests::signer;
+    use crate::dns::connection::tests::{
+        Answer, answer_without_mac, serve_answers, signature_refusal, signed_answer, signer,
+        unsigned_answer,
+    };
     use crate::dns::record::{KeepRule, format_rdata};
     use std::sync::LazyLock;
 
@@ -991,43 +1033,179 @@ mod tests {
 
     #[test]
     fn says_of_each_response_code_what_the_server_answered() {
-        assert!(check_update_response(Some(ResponseCode::NoError)).is_ok());
+        assert!(check_update_response(ResponseCode::NoError).is_ok());
         for (code, expected) in [
             (
                 ResponseCode::Refused,
-                "DNS error: update REFUSED by server: it doesn't let this key make these changes, \
+                "update REFUSED by server: it doesn't let this key make these changes, \
                  or doesn't take the zone that they would leave; its log says why",
             ),
             (
                 ResponseCode::NotAuth,
-                "DNS error: server is not authoritative for this zone (NOTAUTH)",
+                "server is not authoritative for this zone (NOTAUTH)",
             ),
             (
                 ResponseCode::NotZone,
-                "DNS error: update name is not within the zone (NOTZONE)",
+                "update name is not within the zone (NOTZONE)",
             ),
             (
                 ResponseCode::ServFail,
-                "DNS error: server responded with Server Failure",
+                "server responded with Server Failure",
             ),
-            (
-                ResponseCode::FormErr,
-                "DNS error: server responded with Form Error",
-            ),
+            (ResponseCode::FormErr, "server responded with Form Error"),
             (
                 ResponseCode::NotImp,
-                "DNS error: server responded with Not Implemented",
+                "server responded with Not Implemented",
             ),
         ] {
-            let error = check_update_response(Some(code)).unwrap_err().to_string();
+            let error = check_update_response(code).unwrap_err();
             assert_eq!(error, expected, "{code:?}");
         }
     }
 
+    /// The error of `count` updates of one record each, to a server that gives
+    /// `answers` to the first ones.
+    async fn error_of(answers: Vec<Answer>, count: usize) -> String {
+        let server = serve_answers(answers).await;
+        let add = |host| {
+            vec![Change::Add(a(
+                &format!("host{host}.example.com."),
+                60,
+                "192.0.2.1",
+            ))]
+        };
+        let updates: Vec<_> = (0..count).map(add).collect();
+        let applied = apply_updates(server, &zone(), &updates, &*signer()).await;
+        applied.unwrap_err().to_string()
+    }
+
+    fn accepted() -> Answer {
+        signed_answer(vec![Message::new()])
+    }
+
+    #[tokio::test]
+    async fn says_of_an_update_without_a_valid_answer_that_it_may_be_applied() {
+        let unreadable = |request: &[u8]| vec![[&b"\0\x05"[..], &request[..2], b"abc"].concat()];
+        let cases: [(Answer, &str); 5] = [
+            (Box::new(|_| vec![]), "stream closed"),
+            (
+                Box::new(|_| vec![b"\x01\0half".to_vec()]),
+                "io error: closed while reading message",
+            ),
+            (
+                Box::new(unreadable),
+                "the server's answer can't be read: unexpected end of input reached",
+            ),
+            (
+                unsigned_answer(Message::new()),
+                "proto error: missing tsig from response that must be authenticated",
+            ),
+            (
+                answer_without_mac(ResponseCode::NoError),
+                "Please file an issue with https://github.com/hickory-dns/hickory-dns to support \
+                 truncated HMACs with TSIG",
+            ),
+        ];
+        for (answer, reason) in cases {
+            assert_eq!(
+                error_of(vec![answer], 1).await,
+                format!(
+                    "DNS error: the update for example.com got no valid answer: {reason}; the \
+                     server may have applied it, and 'dnsforge apply --dry-run' shows what it has"
+                )
+            );
+        }
+    }
+
     #[test]
-    fn takes_an_update_without_an_answer_for_a_failure() {
-        let error = check_update_response(None).unwrap_err().to_string();
-        assert_eq!(error, "DNS error: DNS update: no response");
+    fn says_of_an_update_whose_answer_never_comes_that_it_may_be_applied() {
+        let failure = check_answer(Ok(None)).unwrap_err();
+        assert_eq!(
+            describe(failure, &zone(), 0, 1),
+            "the update for example.com got no valid answer: none came within 30 seconds; the \
+             server may have applied it, and 'dnsforge apply --dry-run' shows what it has"
+        );
+    }
+
+    #[tokio::test]
+    async fn says_of_one_of_several_updates_without_an_answer_what_is_applied() {
+        for (before, state) in [
+            "the server may have applied it",
+            "the one before it is applied, the server may have applied this one too",
+            "the 2 before it are applied, the server may have applied this one too",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut answers: Vec<_> = (0..before).map(|_| accepted()).collect();
+            answers.push(Box::new(|_| vec![]));
+            assert_eq!(
+                error_of(answers, 3).await,
+                format!(
+                    "DNS error: update {} of 3 for example.com got no valid answer: stream \
+                     closed; {state}, and 'dnsforge apply --dry-run' shows what it has",
+                    before + 1
+                )
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn says_of_an_update_that_the_server_refuses_that_it_is_not_applied() {
+        let refused = || {
+            let mut message = Message::new();
+            message.set_response_code(ResponseCode::ServFail);
+            signed_answer(vec![message])
+        };
+        let servfail = "server responded with Server Failure";
+        let signature = "DNS update failed: the server refused the signature of the request; \
+                         check the name, the algorithm and the secret of the TSIG key";
+        for (refusal, message) in [
+            (&refused as &dyn Fn() -> Answer, servfail),
+            (&signature_refusal, signature),
+        ] {
+            assert_eq!(
+                error_of(vec![refusal()], 1).await,
+                format!("DNS error: {message}")
+            );
+            assert_eq!(
+                error_of(vec![refusal()], 2).await,
+                format!(
+                    "DNS error: update 1 of 2 for example.com failed, and none of them is \
+                     applied: {message}"
+                )
+            );
+            assert_eq!(
+                error_of(vec![accepted(), refusal()], 2).await,
+                format!(
+                    "DNS error: update 2 of 2 for example.com failed, and the one before it is \
+                     applied: {message}"
+                )
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn says_nothing_of_an_update_that_may_be_applied_where_none_was_sent() {
+        // The port of the connecting end stays taken, and nothing listens on it.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let taken = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let closed = taken.local_addr().unwrap();
+        let updates = [vec![Change::Add(a("www.example.com.", 60, "192.0.2.1"))]];
+        let applied = apply_updates(closed, &zone(), &updates, &*signer()).await;
+        let error = applied.unwrap_err().to_string();
+        let expected = format!("DNS error: update connection to {closed} failed: ");
+        assert!(error.starts_with(&expected), "{error}");
+        assert!(!error.contains("may have"), "{error}");
+
+        let hosts = hosts(4000, address);
+        let changes: Vec<_> = hosts.into_iter().map(Change::Add).collect();
+        let server = serve_answers(vec![accepted()]).await;
+        let applied = apply_updates(server, &zone(), &[changes], &*signer()).await;
+        assert_eq!(
+            applied.unwrap_err().to_string(),
+            "DNS error: DNS update failed: the request doesn't fit in one message"
+        );
     }
 
     fn zone() -> ZoneDefinition {

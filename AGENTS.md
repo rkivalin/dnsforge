@@ -66,7 +66,9 @@ asks. `doc/reference.json` is made from the code and changes with it, as
   that hickory doesn't know. hickory writes the target of an SRV record to
   the wire in lower case, and those of the other records as they are. A
   test of the case of a name compares the bytes of its labels or its text,
-  as two `Name` in different cases are equal.
+  as two `Name` in different cases are equal. The data of two records is
+  compared with `has_data_of`, never as hickory's, which has the domain of a
+  CAA record's issuer as text, with its case.
   `diff.rs` compares records whole, TTL included, never deletes what a
   `keep()` rule names, one type of a name or every type, and compares the
   SOA record without its serial, sending a changed one with the server's
@@ -85,7 +87,8 @@ asks. `doc/reference.json` is made from the code and changes with it, as
 - `dns/axfr.rs` reads a zone, across as many messages as the server sends,
   up to the closing SOA record. `dns/update.rs` plans the updates of a
   zone, sends them one after the other, each with no prerequisite on what
-  the zone holds, and turns the server's answer into an error. One update
+  the zone holds, and turns the server's answer into an error. One without
+  an answer that counts may be applied, and its error says so. One update
   has the changes in the order that `diff.rs` gives them and `display.rs`
   prints, deletions first, but for the name servers that leave the zone
   itself, which it deletes last. Changes that don't fit in one are split
@@ -187,18 +190,21 @@ cargo test --locked
   update is full and no name is in two, the changes that can't be split, and
   that a model of a server, with BIND's checks, takes each update of a
   split, of random changes with keep rules too, which are the same in every
-  run (`dns/update.rs`), the names in the data and the TXT data of records
-  (`dns/record.rs`), the names of the zones, records and keep rules that the
-  functions of a script add, the range of each number that they take, the
-  timers of `soa()`, the types that `keep()` takes and those that it
-  refuses, and a `ttl()` before the first `zone()` (`script/builtins.rs`),
+  run (`dns/update.rs`), the names in the data and the TXT data of records,
+  and the comparison of CAA records (`dns/record.rs`), the names of the
+  zones, records and keep rules that the functions of a script add, the
+  range of each number that they take, the timers of `soa()`, the types that
+  `keep()` takes and those that it refuses, and a `ttl()` before the first
+  `zone()` (`script/builtins.rs`),
   the encryption of the keystore, with a blob that older crates encrypted
   and that a keystore on disk may still hold, the mode of its temporary
   file, the lines of it that can't be read, and the forms of BIND's key
   files (`keystore.rs`), `import` from the folder of the file that it is in
   and in a block, the limit of a chain of them, and the limit of operations,
   which leaves room for 25 000 records written out, which write files in the
-  temporary directory (`script/mod.rs`), `--version`, and the reference.
+  temporary directory (`script/mod.rs`), the error for an IPv6 address in
+  `server()` without brackets or a port (`sync.rs`), `--version`, and the
+  reference.
 - `tests/exit_codes.rs` runs the binary and checks each exit code of
   "Exit codes" in `doc/running.md`, with what goes to the standard output
   and the standard error: `check`, `apply` with and without `--dry-run`,

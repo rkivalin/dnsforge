@@ -20,7 +20,7 @@ the DNS server often says why it refused a request.
 | `Invalid escape sequence: '\…'` | A string has a single backslash. One in a name is written twice, as in `"first\\.last"` ([Special characters in names](zones.md#special-characters-in-names)). |
 | `Function not found: mx (…)` | The call has the wrong number of arguments, or a string where a number goes, as in `mx("@", "10", …)`. The parentheses list the types of the arguments: a `()` among them is a value that isn't set, such as `env()` of a variable that the environment doesn't have ([Variables and the environment](zones.md#variables-and-the-environment)). |
 | `Variable not found: …` | A name that the script doesn't define, or a variable of `let` used inside a function, which sees only its arguments and the constants through `global::` ([Functions](zones.md#functions)). |
-| `invalid DNS name '…': …` | An empty label often comes from a variable that is an empty string, as in `"www." + env("SUB", "") + ".lab"`, and a space is often one too many at the end of a string. `Malformed label` is about the domain that `caa()` gives, which isn't a host name. |
+| `invalid DNS name '…': …` | An empty label often comes from a variable that is an empty string, as in `"www." + env("SUB", "") + ".lab"`, and a space is often one too many at the end of a string. |
 | `Too many operations` | The script ran for too long, as a loop that never ends does ([Limits of a script](zones.md#limits-of-a-script)). |
 | `Module not found: …` | An `import` names a file that isn't there. The message has the path that dnsforge looked for, from the folder of the file that the `import` is in ([Modules](zones.md#modules)). |
 
@@ -37,7 +37,6 @@ the DNS server often says why it refused a request.
 
 | The message says | What it means and what to do |
 | ---------------- | ---------------------------- |
-| `failed to resolve DNS server '…': …` | The host's resolver can't find the name in `server()`. An IPv6 address is written in brackets with a port, as in `"[2001:db8::53]:53"`. |
 | `AXFR connection to … failed: …` | Nothing takes TCP connections at that address and port: the server doesn't run there, or doesn't listen on TCP, or a firewall refuses. |
 | `AXFR for … returned no SOA record (zone transfer may have been denied)` | The server took the connection, but sent no zone within 30 seconds. Its log may say why. |
 | `AXFR for … failed: server responded with Query Refused` | The server refused the zone transfer to this key. In BIND, `allow-transfer` of the zone names the key ([BIND 9](server.md#bind-9)). |

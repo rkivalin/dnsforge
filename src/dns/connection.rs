@@ -3,7 +3,9 @@ use std::net::SocketAddr;
 use std::time::{Duration, SystemTime};
 
 use hickory_proto::ProtoError;
-use hickory_proto::op::{Header, Message, MessageFinalizer, MessageVerifier};
+use hickory_proto::dnssec::rdata::DNSSECRData;
+use hickory_proto::op::{Header, Message, MessageFinalizer, MessageVerifier, ResponseCode};
+use hickory_proto::rr::RData;
 use hickory_proto::serialize::binary::{BinDecodable, BinDecoder};
 use hickory_proto::xfer::DnsResponse;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -23,6 +25,14 @@ pub enum ConnectionError {
     /// A message that answers the request isn't one that dnsforge can read.
     #[error("the server's answer can't be read: {0}")]
     Unreadable(ProtoError),
+
+    /// The server refused the signature of the request, and did nothing of what
+    /// it asks.
+    #[error(
+        "the server refused the signature of the request; check the name, the algorithm and the \
+         secret of the TSIG key"
+    )]
+    SignatureRefused,
 
     #[error(transparent)]
     Proto(#[from] ProtoError),
@@ -50,7 +60,9 @@ impl Connection {
     /// Signs a request, whatever it asks, as a server whose views are chosen by
     /// the key needs, and sends it with an ID of its own.
     ///
-    /// It sends nothing of a request that is too long for one message.
+    /// It sends nothing of a request that is too long for one message. After any
+    /// error, the server hasn't got the whole request, and so can't do what it
+    /// asks.
     pub async fn send(
         mut self,
         mut request: Message,
@@ -144,8 +156,14 @@ impl Responses {
                 tracing::debug!("skipping an answer to another request");
                 continue;
             }
-            Message::from_vec(&bytes).map_err(ConnectionError::Unreadable)?;
-            return Ok((self.verifier)(&bytes)?);
+            let message = Message::from_vec(&bytes).map_err(ConnectionError::Unreadable)?;
+            return (self.verifier)(&bytes).map_err(|e| {
+                if refuses_signature(&message) {
+                    ConnectionError::SignatureRefused
+                } else {
+                    e.into()
+                }
+            });
         }
     }
 
@@ -172,6 +190,16 @@ impl Responses {
     }
 }
 
+/// Whether a response has the code NOTAUTH and a TSIG record without a
+/// signature, as the answer to a request whose key the server doesn't know or
+/// whose signature is wrong (RFC 8945, section 5.3.2).
+fn refuses_signature(response: &Message) -> bool {
+    response.response_code() == ResponseCode::NotAuth
+        && response.signature().iter().any(|record| {
+        matches!(record.data(), RData::DNSSEC(DNSSECRData::TSIG(tsig)) if tsig.mac().is_empty())
+    })
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use std::sync::Arc;
@@ -180,7 +208,7 @@ pub(super) mod tests {
     use hickory_proto::dnssec::tsig::TSigner;
     use hickory_proto::op::{MessageType, Query};
     use hickory_proto::rr::rdata::TXT;
-    use hickory_proto::rr::{Name, RData, Record, RecordType};
+    use hickory_proto::rr::{Name, Record, RecordType};
     use hickory_proto::serialize::binary::BinEncoder;
     use tokio::net::TcpListener;
     use tokio::time::sleep;
@@ -252,35 +280,74 @@ pub(super) mod tests {
             .collect()
     }
 
-    /// Starts a server that sends the parts that `answer` makes of one request,
-    /// one each time that `pause` has passed, and closes the connection.
-    async fn serve(
-        answer: impl FnOnce(&[u8]) -> Vec<Vec<u8>> + Send + 'static,
-        pause: Duration,
-    ) -> SocketAddr {
+    /// The parts of an answer, made of the bytes of the request.
+    pub type Answer = Box<dyn FnOnce(&[u8]) -> Vec<Vec<u8>> + Send>;
+
+    /// Starts a server that takes one connection for each of `answers`, and
+    /// sends its parts, one each time that `pause` has passed, before it closes
+    /// the connection.
+    async fn serve(answers: Vec<Answer>, pause: Duration) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = vec![0; stream.read_u16().await.unwrap().into()];
-            stream.read_exact(&mut request).await.unwrap();
-            for part in answer(&request) {
-                sleep(pause).await;
-                if stream.write_all(&part).await.is_err() {
-                    return;
+            for answer in answers {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = vec![0; stream.read_u16().await.unwrap().into()];
+                stream.read_exact(&mut request).await.unwrap();
+                for part in answer(&request) {
+                    sleep(pause).await;
+                    if stream.write_all(&part).await.is_err() {
+                        break;
+                    }
                 }
             }
         });
         address
     }
 
+    /// Starts a server that gives each of `answers` to one request, one after
+    /// the other.
+    pub async fn serve_answers(answers: Vec<Answer>) -> SocketAddr {
+        serve(answers, Duration::ZERO).await
+    }
+
     /// Starts a server that signs the messages as its answer to one request.
     pub async fn serve_messages(messages: Vec<Message>) -> SocketAddr {
-        let answer = |request: &[u8]| {
+        serve_answers(vec![signed_answer(messages)]).await
+    }
+
+    /// The messages as an answer with the signatures that it needs.
+    pub fn signed_answer(messages: Vec<Message>) -> Answer {
+        Box::new(|request| {
             let messages = signed(request, messages);
             messages.iter().map(|m| framed(m).unwrap()).collect()
-        };
-        serve(answer, Duration::ZERO).await
+        })
+    }
+
+    /// The message as an answer without a signature.
+    pub fn unsigned_answer(mut message: Message) -> Answer {
+        Box::new(move |request| {
+            message.set_id(u16::from_be_bytes([request[0], request[1]]));
+            vec![framed(&message).unwrap()]
+        })
+    }
+
+    /// The answer of a server that refuses the signature of the request: its
+    /// TSIG record has the error BADSIG and no signature.
+    pub fn signature_refusal() -> Answer {
+        answer_without_mac(ResponseCode::NotAuth)
+    }
+
+    /// The answer `code` with a TSIG record that has no signature.
+    pub fn answer_without_mac(code: ResponseCode) -> Answer {
+        let key = Name::from_ascii("example-key.").unwrap();
+        let tsig = TSIG::new(TsigAlgorithm::HmacSha256, 0, 0, vec![], 0, 16, vec![]);
+        let mut message = Message::new();
+        message
+            .set_message_type(MessageType::Response)
+            .set_response_code(code)
+            .add_tsig(make_tsig_record(key, tsig));
+        unsigned_answer(message)
     }
 
     /// Sends a request to a server of [`serve`].
@@ -288,7 +355,9 @@ pub(super) mod tests {
         answer: impl FnOnce(&[u8]) -> Vec<Vec<u8>> + Send + 'static,
         pause: Duration,
     ) -> Responses {
-        let connection = Connection::open(serve(answer, pause).await).await.unwrap();
+        let connection = Connection::open(serve(vec![Box::new(answer)], pause).await)
+            .await
+            .unwrap();
         connection.send(request(), &*signer()).await.unwrap()
     }
 

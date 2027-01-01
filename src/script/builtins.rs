@@ -122,21 +122,30 @@ fn in_range<T: TryFrom<i64>>(
 
 /// Parses the issuer of a CAA record: a domain, whose value has no final dot,
 /// or `;` for none (RFC 8659, section 4.2).
+///
+/// hickory decides which domains it takes, as it makes the text of the value
+/// from the name. The error of one that it refuses is that of other names.
 fn parse_issuer(s: &str) -> std::result::Result<Option<Name>, Box<EvalAltResult>> {
-    match s {
-        ";" => Ok(None),
-        "" | "." => Err(format!(
-            "invalid CAA value '{s}'; use the domain of a certificate authority, or ';' to \
-             allow none"
+    let invalid = || {
+        format!(
+            "invalid CAA value '{s}'; use the domain of a certificate authority, without \
+             parameters, or ';' to allow none"
         )
-        .into()),
-        _ => {
-            name::check_ascii(s)?;
-            let mut issuer = Name::from_ascii(s).map_err(|e| -> Box<EvalAltResult> {
-                format!("invalid DNS name '{s}': {e}").into()
-            })?;
+    };
+    match s {
+        ";" => return Ok(None),
+        "" | "." => return Err(invalid().into()),
+        _ => {}
+    }
+    match Name::from_ascii(s) {
+        Ok(mut issuer) => {
             issuer.set_fqdn(false);
             Ok(Some(issuer))
+        }
+        Err(_) if s.contains(';') => Err(invalid().into()),
+        Err(_) => {
+            let error = name::parse_absolute(s).err();
+            Err(error.unwrap_or_else(invalid).into())
         }
     }
 }
@@ -960,6 +969,55 @@ pub(crate) mod tests {
             assert!(
                 error.contains(&format!("invalid CAA value '{value}'")) && error.contains("';'"),
                 "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn takes_the_issuer_of_a_caa_record_in_another_case_as_one_and_sends_the_scripts() {
+        for tag in ["issue", "issuewild"] {
+            let script = records(&format!(r#"caa("@", "{tag}", "CA.Example.net")"#));
+            let server = records(&format!(r#"caa("@", "{tag}", "ca.example.net")"#));
+            let server = [from_server(&server[0])];
+            assert!(compute_changes(&script, &server, &[]).is_empty(), "{tag}");
+
+            let changes = compute_changes(&script, &[], &[]);
+            let RData::CAA(caa) = &changes[0].record().rdata else {
+                panic!("expected a CAA record: {changes:?}");
+            };
+            assert_eq!(caa.raw_value(), b"CA.Example.net");
+        }
+    }
+
+    #[test]
+    fn says_what_is_wrong_with_an_issuer_in_the_words_of_other_names() {
+        let long = "x".repeat(64);
+        for name in [
+            "ca..example.net",
+            ".net",
+            "a b",
+            "ca\\256",
+            "@",
+            "bücher",
+            &long,
+        ] {
+            assert_eq!(
+                parse_issuer(name).unwrap_err().to_string(),
+                format!("Runtime error: {}", name::parse_absolute(name).unwrap_err())
+            );
+        }
+        for value in [
+            "ca+x.example.net",
+            "ca.example.net;",
+            "ca.example.net; account=1",
+            "; account=1",
+        ] {
+            assert_eq!(
+                parse_issuer(value).unwrap_err().to_string(),
+                format!(
+                    "Runtime error: invalid CAA value '{value}'; use the domain of a certificate \
+                     authority, without parameters, or ';' to allow none"
+                )
             );
         }
     }

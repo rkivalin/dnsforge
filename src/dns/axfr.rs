@@ -5,6 +5,7 @@ use hickory_proto::op::{Edns, Message, MessageFinalizer, Query, ResponseCode};
 use hickory_proto::rr::{Name, Record as ProtoRecord, RecordType};
 
 use crate::dns::connection::Connection;
+use crate::dns::name;
 use crate::dns::record::{Record, ZoneDefinition, is_filtered_type};
 use crate::error::{Error, Result};
 
@@ -25,7 +26,7 @@ pub async fn fetch_zone(
         .send(transfer_request(&zone.name), signer)
         .await
         .map_err(failed)?;
-    let mut collector = AxfrCollector::new();
+    let mut collector = AxfrCollector::new(&zone.name);
     let mut messages = 0usize;
 
     while let Some(response) = responses.next().await.map_err(failed)? {
@@ -65,27 +66,37 @@ fn transfer_request(zone: &Name) -> Message {
 /// Accumulates AXFR answer records across response messages.
 ///
 /// A transfer starts with the zone's SOA record and ends with a repetition of
-/// it; the closing SOA is not included in the collected records.
-struct AxfrCollector {
+/// it; the closing SOA is not included in the collected records. An SOA record
+/// of another zone ends it too, and makes it fail.
+struct AxfrCollector<'a> {
+    zone: &'a Name,
     records: Vec<Record>,
     soa_count: usize,
+    other_zone: Option<Name>,
 }
 
-impl AxfrCollector {
-    fn new() -> Self {
+impl<'a> AxfrCollector<'a> {
+    fn new(zone: &'a Name) -> Self {
         Self {
+            zone,
             records: Vec::new(),
             soa_count: 0,
+            other_zone: None,
         }
     }
 
     /// Ingest the answer section of one response message.
-    /// Returns true once the closing SOA is seen (transfer complete).
+    /// Returns true once the closing SOA is seen (transfer complete), or the SOA
+    /// of another zone.
     fn ingest(&mut self, answers: &[ProtoRecord]) -> bool {
         for rr in answers {
             let rtype = rr.record_type();
 
             if rtype == RecordType::SOA {
+                if rr.name() != self.zone {
+                    self.other_zone = Some(rr.name().clone());
+                    return true;
+                }
                 self.soa_count += 1;
                 if self.soa_count == 2 {
                     return true;
@@ -108,6 +119,12 @@ impl AxfrCollector {
 
     /// Validate transfer completeness and return the collected records.
     fn finish(self, zone: &str) -> Result<Vec<Record>> {
+        if let Some(other) = self.other_zone {
+            return Err(Error::Dns(format!(
+                "AXFR for {zone} returned the SOA record of {} (transfer of another zone)",
+                name::show(&other)
+            )));
+        }
         match self.soa_count {
             0 => Err(Error::Dns(format!(
                 "AXFR for {zone} returned no SOA record (zone transfer may have been denied)"
@@ -132,8 +149,16 @@ mod tests {
     use crate::dns::connection::tests;
     use crate::dns::name::{parse_absolute, parse_in_zone};
 
+    fn zone() -> Name {
+        Name::from_ascii("example.com.").unwrap()
+    }
+
     fn soa_rr() -> ProtoRecord {
-        let name = Name::from_ascii("example.com.").unwrap();
+        soa_of("example.com.")
+    }
+
+    fn soa_of(zone: &str) -> ProtoRecord {
+        let name = Name::from_ascii(zone).unwrap();
         let soa = SOA::new(
             Name::from_ascii("ns1.example.com.").unwrap(),
             Name::from_ascii("admin.example.com.").unwrap(),
@@ -206,7 +231,8 @@ mod tests {
 
     #[test]
     fn test_single_message_transfer() {
-        let mut c = AxfrCollector::new();
+        let zone = zone();
+        let mut c = AxfrCollector::new(&zone);
         let done = c.ingest(&[soa_rr(), a_rr("a.example.com.", [192, 0, 2, 1]), soa_rr()]);
         assert!(done);
         let records = c.finish("example.com").unwrap();
@@ -215,7 +241,8 @@ mod tests {
 
     #[test]
     fn keeps_a_punycode_label_of_an_owner_name() {
-        let mut c = AxfrCollector::new();
+        let zone = zone();
+        let mut c = AxfrCollector::new(&zone);
         let owner = "sub.xn--bcher-kva.example.com.";
         assert!(c.ingest(&[soa_rr(), a_rr(owner, [192, 0, 2, 1]), soa_rr()]));
         let records = c.finish("example.com").unwrap();
@@ -233,7 +260,8 @@ mod tests {
             soa_rr(),
         ]);
         let received = Message::from_vec(&message.to_vec().unwrap()).unwrap();
-        let mut c = AxfrCollector::new();
+        let zone = zone();
+        let mut c = AxfrCollector::new(&zone);
         assert!(c.ingest(received.answers()));
         let record = c.finish("example.com").unwrap().remove(1);
         assert!(record.name.eq_case(&owner), "{record}");
@@ -250,7 +278,8 @@ mod tests {
 
     #[test]
     fn test_multi_message_transfer() {
-        let mut c = AxfrCollector::new();
+        let zone = zone();
+        let mut c = AxfrCollector::new(&zone);
         assert!(!c.ingest(&[soa_rr(), a_rr("a.example.com.", [192, 0, 2, 1])]));
         assert!(c.ingest(&[a_rr("b.example.com.", [192, 0, 2, 2]), soa_rr()]));
         let records = c.finish("example.com").unwrap();
@@ -264,7 +293,8 @@ mod tests {
 
     #[test]
     fn test_records_after_closing_soa_ignored() {
-        let mut c = AxfrCollector::new();
+        let zone = zone();
+        let mut c = AxfrCollector::new(&zone);
         assert!(c.ingest(&[
             soa_rr(),
             soa_rr(),
@@ -276,15 +306,48 @@ mod tests {
 
     #[test]
     fn test_incomplete_transfer_rejected() {
-        let mut c = AxfrCollector::new();
+        let zone = zone();
+        let mut c = AxfrCollector::new(&zone);
         assert!(!c.ingest(&[soa_rr(), a_rr("a.example.com.", [192, 0, 2, 1])]));
         let err = c.finish("example.com").unwrap_err();
         assert!(err.to_string().contains("incomplete"));
     }
 
     #[test]
+    fn refuses_a_transfer_whose_opening_or_closing_soa_record_is_of_another_zone() {
+        let zone = zone();
+        for other in ["Example.net.", "sub.example.com.", "com."] {
+            let a = || a_rr("a.example.com.", [192, 0, 2, 1]);
+            for records in [
+                [soa_of(other), a(), soa_of(other)],
+                [soa_of(other), a(), soa_rr()],
+                [soa_rr(), a(), soa_of(other)],
+            ] {
+                let mut c = AxfrCollector::new(&zone);
+                assert!(c.ingest(&records));
+                assert_eq!(
+                    c.finish("example.com").unwrap_err().to_string(),
+                    format!(
+                        "DNS error: AXFR for example.com returned the SOA record of {other} \
+                         (transfer of another zone)"
+                    )
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn takes_the_soa_records_of_the_zone_in_another_case() {
+        let zone = zone();
+        let mut c = AxfrCollector::new(&zone);
+        assert!(c.ingest(&[soa_of("EXAMPLE.com."), soa_of("example.COM.")]));
+        assert_eq!(c.finish("example.com").unwrap().len(), 1);
+    }
+
+    #[test]
     fn test_no_soa_rejected() {
-        let mut c = AxfrCollector::new();
+        let zone = zone();
+        let mut c = AxfrCollector::new(&zone);
         assert!(!c.ingest(&[a_rr("a.example.com.", [192, 0, 2, 1])]));
         let err = c.finish("example.com").unwrap_err();
         assert!(err.to_string().contains("no SOA"));
@@ -300,7 +363,8 @@ mod tests {
                 vec![RecordType::A],
             ))),
         );
-        let mut c = AxfrCollector::new();
+        let zone = zone();
+        let mut c = AxfrCollector::new(&zone);
         assert!(c.ingest(&[soa_rr(), nsec, soa_rr()]));
         let records = c.finish("example.com").unwrap();
         assert_eq!(records.len(), 1); // NSEC filtered, only opening SOA kept

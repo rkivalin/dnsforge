@@ -1,55 +1,12 @@
 use std::sync::Arc;
 
-use hickory_proto::ProtoError;
-use hickory_proto::dnssec::rdata::DNSSECRData;
 use hickory_proto::dnssec::rdata::tsig::TsigAlgorithm;
 use hickory_proto::dnssec::tsig::TSigner;
-use hickory_proto::op::{Message, MessageFinalizer, MessageVerifier};
-use hickory_proto::rr::{Name, RData, Record};
+use hickory_proto::op::MessageFinalizer;
+use hickory_proto::rr::Name;
 
 use crate::error::{Error, Result};
 use crate::keystore::TsigKey;
-
-/// A signer whose verifier says when the server refused the signature of the
-/// request, which the one of TSigner reports as a truncated signature of the
-/// response.
-struct Signer(TSigner);
-
-impl MessageFinalizer for Signer {
-    fn finalize_message(
-        &self,
-        message: &Message,
-        current_time: u32,
-    ) -> std::result::Result<(Vec<Record>, Option<MessageVerifier>), ProtoError> {
-        let (records, verifier) = self.0.finalize_message(message, current_time)?;
-        let verifier = verifier.map(|mut verify| -> MessageVerifier {
-            Box::new(move |response| {
-                verify(response).map_err(|e| {
-                    if refuses_signature(response) {
-                        ProtoError::from(
-                            "the server refused the signature of the request; check the name, \
-                             the algorithm and the secret of the TSIG key",
-                        )
-                    } else {
-                        e
-                    }
-                })
-            })
-        });
-        Ok((records, verifier))
-    }
-}
-
-/// Whether a response has a TSIG record without a signature, as the answer to
-/// a request whose key the server doesn't know or whose signature is wrong
-/// (RFC 8945, section 5.3.2).
-fn refuses_signature(response: &[u8]) -> bool {
-    Message::from_vec(response).is_ok_and(|response| {
-        response.signature().iter().any(|record| {
-            matches!(record.data(), RData::DNSSEC(DNSSECRData::TSIG(tsig)) if tsig.mac().is_empty())
-        })
-    })
-}
 
 /// Create a TSIG signer from a loaded key. It signs with the name of the key in
 /// lower case, the canonical form that RFC 8945 asks for (section 4.3.3).
@@ -70,13 +27,13 @@ pub fn create_signer(key: &TsigKey) -> Result<Arc<dyn MessageFinalizer>> {
     let signer = TSigner::new(key.secret.clone(), algorithm, signer_name, 300)
         .map_err(|e| Error::Dns(format!("failed to create TSIG signer: {e}")))?;
 
-    Ok(Arc::new(Signer(signer)))
+    Ok(Arc::new(signer))
 }
 
 #[cfg(test)]
 mod tests {
-    use hickory_proto::op::Query;
-    use hickory_proto::rr::RecordType;
+    use hickory_proto::op::{Message, Query};
+    use hickory_proto::rr::{Record, RecordType};
 
     use super::*;
 

@@ -375,6 +375,43 @@ fn check_counts_a_keep_rule_for_every_type_as_one() {
 }
 
 #[test]
+fn check_counts_one_zone_one_record_and_one_keep_rule_in_the_singular() {
+    let sandbox = Sandbox::new("check-count");
+    let zone = r#"zone("example.com", "example-key"); "#;
+    let (record, keep) = (r#"a("@", "192.0.2.10"); "#, r#"keep("lab", "TXT"); "#);
+    for (zones, each, expected) in [
+        (
+            1,
+            0,
+            "1 zone\n  example.com (example-key, 0 records, 0 keep rules)\n",
+        ),
+        (
+            1,
+            1,
+            "1 zone\n  example.com (example-key, 1 record, 1 keep rule)\n",
+        ),
+        (
+            1,
+            2,
+            "1 zone\n  example.com (example-key, 2 records, 2 keep rules)\n",
+        ),
+        (
+            2,
+            1,
+            "2 zones\n  example.com (example-key, 1 record, 1 keep rule)\n  example.com \
+             (example-key, 1 record, 1 keep rule)\n",
+        ),
+    ] {
+        let calls = [zone, &record.repeat(each), &keep.repeat(each)].concat();
+        let script = format!(r#"server("192.0.2.53"); {}"#, calls.repeat(zones));
+        fs::write(sandbox.root.join("example.com.rhai"), script).unwrap();
+        let output = sandbox.run(0, &["check", "example.com.rhai"], "");
+        assert_eq!(output.stdout, "");
+        assert_eq!(output.stderr, format!("example.com.rhai: {expected}"));
+    }
+}
+
+#[test]
 fn check_of_a_keep_rule_with_a_wrong_type_exits_with_1_and_names_the_line() {
     let sandbox = Sandbox::new("check-keep-type");
     for (rtype, message) in [
