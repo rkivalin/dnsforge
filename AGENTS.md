@@ -200,7 +200,8 @@ cargo test --locked
   and that a keystore on disk may still hold, the mode of its temporary
   file, the lines of it that can't be read, and the forms of BIND's key
   files (`keystore.rs`), `import` from the folder of the file that it is in
-  and in a block, the limit of a chain of them, and the limit of operations,
+  and in a block, the limit of a chain of them, which of several functions of
+  one name a call reaches across imports, and the limit of operations,
   which leaves room for 25 000 records written out, which write files in the
   temporary directory (`script/mod.rs`), the error for an IPv6 address in
   `server()` without brackets or a port (`sync.rs`), `--version`, and the

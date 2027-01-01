@@ -21,7 +21,7 @@ clap = { version = "4", features = ["derive"] }
 
 # Scripting
 # internals: the type of the state that an import runs with
-rhai = { version = "1", features = ["internals"] }
+rhai = { version = "1.28.1", features = ["internals"] }
 
 # Async
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "io-util"] }

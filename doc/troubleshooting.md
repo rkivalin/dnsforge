@@ -5,7 +5,7 @@ and exits with 1. An error in a zone file names the file, and ends with
 where in it the script stopped:
 
 ```
-Error: script error in example.com.rhai: Syntax error: Expecting ';' to terminate this statement (line 1, position 27)
+Error: script error in example.com.rhai: Syntax error: Expecting ';' to terminate this statement (line 1, position 26)
 ```
 
 This page has the errors whose message alone doesn't say what to do, with

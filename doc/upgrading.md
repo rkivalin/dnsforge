@@ -25,6 +25,23 @@ Then do what this page lists for the versions since the one that ran. Where
 `apply --no-confirm` runs unattended, stop it before the upgrade, until that
 is done.
 
+## After 1.78
+
+Before the first `apply`, run `dnsforge check` and then
+`dnsforge apply --dry-run` with the new version on every zone file:
+
+- **`check` stops with `Too many operations`.** Some loops count more
+  towards the [limit of a script](zones.md#limits-of-a-script), so a file
+  that makes thousands of records in loops can reach it now. Give each of
+  its zones a file of its own: the limit counts for each file that dnsforge
+  is given, with what it imports. In a file of one zone, write a `for` loop
+  in place of `for_each`, `map` or `filter`.
+- **The dry run shows changes that you didn't make.** Where a zone file and
+  a file that it imports have a function of the same name, or two imports
+  do, 1.78 and earlier could call the wrong one and write a wrong record,
+  which `apply` now corrects. Where two imports have the same name after
+  `as`, the last one counts now, and not the first: give each its own.
+
 ## After 1.68
 
 1.68 and earlier could miss a part of the transfer of a zone with thousands

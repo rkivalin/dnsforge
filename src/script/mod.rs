@@ -97,6 +97,15 @@ mod tests {
             zones.into_iter().map(|zone| zone.domain).collect()
         }
 
+        /// The name and the data of each record that the file `path` describes.
+        fn records(&self, path: &str) -> Vec<(String, String)> {
+            let zones = evaluate_file(&self.0.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+            let records = zones.into_iter().flat_map(|zone| zone.records);
+            records
+                .map(|record| (record.name.to_string(), record.rdata.to_string()))
+                .collect()
+        }
+
         fn error(&self, path: &str) -> String {
             evaluate_file(&self.0.join(path)).unwrap_err().to_string()
         }
@@ -428,6 +437,89 @@ if t { keep("_acme-challenge", "TXT"); }
         assert_eq!(zones[0].records.len(), 1);
         assert_eq!(zones[0].records[0].ttl, 300);
         assert_eq!(zones[0].keeps.len(), 1);
+    }
+
+    /// The records that [`Tree::records`] gives for these names of
+    /// `example.com` and their addresses.
+    fn addresses(records: &[(&str, &str)]) -> Vec<(String, String)> {
+        let records = records.iter();
+        records
+            .map(|(name, address)| (format!("{name}.example.com."), address.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn calls_its_own_function_after_an_import_called_one_of_the_same_name() {
+        let tree = Tree::new(
+            "own-function",
+            &[
+                (
+                    "web.rhai",
+                    r#"fn host(n) { a(n, "192.0.2.1"); } fn inner(n) { host(n); }"#,
+                ),
+                (
+                    "zone.rhai",
+                    r#"
+import "web" as web;
+fn host(n) { a(n, "192.0.2.3"); }
+server("ns1.example.com");
+zone("example.com", "example-key");
+host("own");
+web::host("web");
+web::inner("web-inner");
+host("own2");
+"#,
+                ),
+            ],
+        );
+        assert_eq!(
+            tree.records("zone.rhai"),
+            addresses(&[
+                ("own", "192.0.2.3"),
+                ("web", "192.0.2.1"),
+                ("web-inner", "192.0.2.1"),
+                ("own2", "192.0.2.3"),
+            ])
+        );
+    }
+
+    #[test]
+    fn calls_the_function_of_each_import_in_turn() {
+        let tree = Tree::new(
+            "function-of-each",
+            &[
+                (
+                    "web.rhai",
+                    r#"fn host(n) { a(n, "192.0.2.1"); } fn inner(n) { host(n); }"#,
+                ),
+                (
+                    "mail.rhai",
+                    r#"fn host(n) { a(n, "192.0.2.2"); } fn inner(n) { host(n); }"#,
+                ),
+                (
+                    "zone.rhai",
+                    r#"
+import "web" as web;
+import "mail" as mail;
+server("ns1.example.com");
+zone("example.com", "example-key");
+web::inner("web1");
+mail::inner("mail1");
+web::inner("web2");
+mail::inner("mail2");
+"#,
+                ),
+            ],
+        );
+        assert_eq!(
+            tree.records("zone.rhai"),
+            addresses(&[
+                ("web1", "192.0.2.1"),
+                ("mail1", "192.0.2.2"),
+                ("web2", "192.0.2.1"),
+                ("mail2", "192.0.2.2"),
+            ])
+        );
     }
 
     #[test]
